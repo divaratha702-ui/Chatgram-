@@ -61,21 +61,25 @@ class ChatgramRepository(
                     DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
                 ) ?: UserAccount(userId = uid)
 
-                // Backfill any newly introduced account fields if migrating an earlier profile
-                if (snapshot.getString("approvalStatus") == null || snapshot.getString("role") == null) {
+                val needsAdminUpgrade = isAdmin && (
+                    snapshot.getString("role") != "admin" ||
+                    snapshot.getString("approvalStatus") != "approved"
+                )
+                // Backfill any newly introduced account fields or upgrade owner admin account
+                if (snapshot.getString("approvalStatus") == null || snapshot.getString("role") == null || needsAdminUpgrade) {
                     userDocRef.set(
                         mapOf(
                             "userId" to uid,
-                            "email" to (user.email ?: "").take(150),
+                            "email" to (user.email ?: existing.email).take(150),
                             "displayName" to existing.displayName.ifBlank { rawName },
                             "handle" to existing.handle.ifBlank { "user_${uid.lowercase().take(8)}" },
-                            "role" to if (isAdmin) "admin" else "member",
-                            "approvalStatus" to if (isAdmin) "approved" else "pending",
+                            "role" to if (isAdmin) "admin" else existing.role.ifBlank { "member" },
+                            "approvalStatus" to if (isAdmin) "approved" else existing.approvalStatus.ifBlank { "pending" },
                             "notificationsEnabled" to existing.notificationsEnabled,
-                            "darkThemeEnabled" to true,
-                            "appLockEnabled" to false,
-                            "appLockPinHash" to "",
-                            "lockOnBackground" to true,
+                            "darkThemeEnabled" to existing.darkThemeEnabled,
+                            "appLockEnabled" to existing.appLockEnabled,
+                            "appLockPinHash" to existing.appLockPinHash,
+                            "lockOnBackground" to existing.lockOnBackground,
                             "createdAt" to (existing.createdAt ?: FieldValue.serverTimestamp()),
                             "updatedAt" to FieldValue.serverTimestamp()
                         )
@@ -108,17 +112,25 @@ class ChatgramRepository(
                     ).await()
                 }
 
-                if (!requestDocRef.get().await().exists()) {
+                val reqSnap = requestDocRef.get().await()
+                if (!reqSnap.exists()) {
                     requestDocRef.set(
                         mapOf(
                             "userId" to uid,
-                            "email" to (user.email ?: "").take(150),
+                            "email" to (user.email ?: existing.email).take(150),
                             "displayName" to existing.displayName.ifBlank { rawName },
                             "handle" to handle,
                             "passcodeHash" to "",
                             "note" to if (isAdmin) "Bootstrapped Owner Admin" else "New member access request",
                             "status" to if (isAdmin) "approved" else "pending",
                             "createdAt" to FieldValue.serverTimestamp(),
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    ).await()
+                } else if (isAdmin && reqSnap.getString("status") != "approved") {
+                    requestDocRef.update(
+                        mapOf(
+                            "status" to "approved",
                             "updatedAt" to FieldValue.serverTimestamp()
                         )
                     ).await()

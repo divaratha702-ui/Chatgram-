@@ -160,11 +160,13 @@ service cloud.firestore {
                        isValidId(userId) &&
                        isValidUserAccount(incoming()) &&
                        incoming().userId == existing().userId &&
-                       incoming().role == existing().role &&
                        incoming().createdAt == existing().createdAt &&
                        (
                          (
                            request.auth.uid == userId &&
+                           'role' in existing() &&
+                           'approvalStatus' in existing() &&
+                           incoming().role == existing().role &&
                            incoming().approvalStatus == existing().approvalStatus &&
                            incoming().diff(existing()).affectedKeys().hasOnly([
                              'displayName', 'handle', 'notificationsEnabled', 'darkThemeEnabled',
@@ -173,6 +175,19 @@ service cloud.firestore {
                          ) ||
                          (
                            isAdmin() &&
+                           request.auth.uid == userId &&
+                           incoming().role == 'admin' &&
+                           incoming().approvalStatus == 'approved'
+                         ) ||
+                         (
+                           request.auth.uid == userId &&
+                           (!('role' in existing()) || !('approvalStatus' in existing())) &&
+                           incoming().role == (isAdmin() ? 'admin' : 'member') &&
+                           incoming().approvalStatus == (isAdmin() ? 'approved' : 'pending')
+                         ) ||
+                         (
+                           isAdmin() &&
+                           incoming().role == existing().role &&
                            incoming().diff(existing()).affectedKeys().hasOnly(['approvalStatus', 'updatedAt'])
                          )
                        );

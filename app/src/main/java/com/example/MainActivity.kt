@@ -198,6 +198,11 @@ fun ChatgramMainShell(
 
     val darkTheme = userAccount?.darkThemeEnabled ?: true
 
+    val isOwnerAdmin = remember(currentUserId) {
+        val u = Firebase.auth.currentUser
+        u != null && u.isEmailVerified && u.email.equals(ChatgramRepository.ADMIN_EMAIL, ignoreCase = true)
+    }
+
     ChatgramTheme(darkTheme = darkTheme) {
         val account = userAccount
         when {
@@ -207,7 +212,7 @@ fun ChatgramMainShell(
                 }
             }
 
-            account.approvalStatus != "approved" && account.role != "admin" -> {
+            account.approvalStatus != "approved" && account.role != "admin" && !isOwnerAdmin -> {
                 ApprovalGateScreen(
                     userAccount = account,
                     isBusy = isBusy,
@@ -220,10 +225,15 @@ fun ChatgramMainShell(
             }
 
             else -> {
+                val effectiveAccount = if (isOwnerAdmin && (account.role != "admin" || account.approvalStatus != "approved")) {
+                    account.copy(role = "admin", approvalStatus = "approved")
+                } else {
+                    account
+                }
                 ChatgramApprovedContent(
                     currentUserId = currentUserId,
                     viewModel = viewModel,
-                    account = account,
+                    account = effectiveAccount,
                     publicProfile = publicProfile,
                     accessRequestsState = accessRequestsState,
                     chatsState = chatsState,
