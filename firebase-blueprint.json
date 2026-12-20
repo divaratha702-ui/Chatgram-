@@ -1,0 +1,181 @@
+{
+  "entities": {
+    "UserAccount": {
+      "title": "UserAccount",
+      "description": "Private user account, approval status, and App Lock configuration.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Authenticated Firebase UID." },
+        "email": { "type": "string", "description": "Private Google account email." },
+        "displayName": { "type": "string", "description": "User display name." },
+        "handle": { "type": "string", "description": "Current lowercase @id handle." },
+        "role": { "type": "string", "enum": ["admin", "member"], "description": "Account role." },
+        "approvalStatus": { "type": "string", "enum": ["pending", "approved", "rejected"], "description": "Admin approval gate state." },
+        "notificationsEnabled": { "type": "boolean", "description": "In-app alert toggle." },
+        "darkThemeEnabled": { "type": "boolean", "description": "Royal Obsidian dark mode toggle." },
+        "appLockEnabled": { "type": "boolean", "description": "Whether App Lock PIN is active." },
+        "appLockPinHash": { "type": "string", "description": "SHA-256 hash of user App Lock PIN." },
+        "lockOnBackground": { "type": "boolean", "description": "Auto-lock when app returns from background." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on creation." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp on update." }
+      },
+      "required": [
+        "userId", "email", "displayName", "handle", "role", "approvalStatus",
+        "notificationsEnabled", "darkThemeEnabled", "appLockEnabled", "appLockPinHash",
+        "lockOnBackground", "createdAt", "updatedAt"
+      ]
+    },
+    "AccessRequest": {
+      "title": "AccessRequest",
+      "description": "User login approval request queued for the Admin Console.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Applicant UID." },
+        "email": { "type": "string", "description": "Applicant email." },
+        "displayName": { "type": "string", "description": "Requested display name." },
+        "handle": { "type": "string", "description": "Requested @id handle." },
+        "passcodeHash": { "type": "string", "description": "SHA-256 hash of chosen login passcode." },
+        "note": { "type": "string", "description": "Optional note for the admin." },
+        "status": { "type": "string", "enum": ["pending", "approved", "rejected"], "description": "Approval state." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on creation." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp on update." }
+      },
+      "required": ["userId", "email", "displayName", "handle", "passcodeHash", "status", "createdAt", "updatedAt"]
+    },
+    "ChatPreference": {
+      "title": "ChatPreference",
+      "description": "Per-user custom wallpaper setting for an individual chat.",
+      "type": "object",
+      "properties": {
+        "chatId": { "type": "string", "description": "Target chat ID." },
+        "wallpaperId": { "type": "string", "description": "Selected wallpaper theme key." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp on update." }
+      },
+      "required": ["chatId", "wallpaperId", "updatedAt"]
+    },
+    "PublicProfile": {
+      "title": "PublicProfile",
+      "description": "Public @id discovery card with Instagram-style online/last-seen presence.",
+      "type": "object",
+      "properties": {
+        "userId": { "type": "string", "description": "Owner UID." },
+        "handle": { "type": "string", "description": "Lowercase unique @id matching document ID." },
+        "displayName": { "type": "string", "description": "Display name." },
+        "bio": { "type": "string", "description": "Short bio." },
+        "statusText": { "type": "string", "description": "Status vibe line." },
+        "avatarEmoji": { "type": "string", "description": "Avatar badge emoji." },
+        "accentIndex": { "type": "integer", "description": "Color accent index (0..7)." },
+        "presenceStatus": { "type": "string", "enum": ["online", "offline"], "description": "Current live presence." },
+        "lastActiveAt": { "type": "string", "format": "date-time", "description": "Last seen server timestamp." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on creation." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp on update." }
+      },
+      "required": [
+        "userId", "handle", "displayName", "avatarEmoji", "accentIndex",
+        "presenceStatus", "lastActiveAt", "createdAt", "updatedAt"
+      ]
+    },
+    "ChatRoom": {
+      "title": "ChatRoom",
+      "description": "Direct or group chat conversation metadata.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "description": "Conversation title or group name." },
+        "roomType": { "type": "string", "enum": ["direct", "group"], "description": "Conversation type." },
+        "createdBy": { "type": "string", "description": "Creator UID." },
+        "participantIds": { "type": "array", "description": "Bounded list of member UIDs." },
+        "participantNames": { "type": "object", "description": "Map of participant UID to display name." },
+        "participantHandles": { "type": "object", "description": "Map of participant UID to @id handle." },
+        "joinableByCode": { "type": "boolean", "description": "Whether signed-in users can join with the room ID." },
+        "inviteCode": { "type": "string", "description": "Optional shareable invite code." },
+        "subtitle": { "type": "string", "description": "Optional topic or handle subtitle." },
+        "lastMessageText": { "type": "string", "description": "Preview of the latest message." },
+        "lastMessageSenderName": { "type": "string", "description": "Sender of the latest message." },
+        "lastMessageAt": { "type": "string", "format": "date-time", "description": "Server timestamp of latest message." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on creation." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp on update." }
+      },
+      "required": [
+        "title", "roomType", "createdBy", "participantIds", "participantNames",
+        "participantHandles", "joinableByCode", "lastMessageText", "lastMessageSenderName",
+        "lastMessageAt", "createdAt", "updatedAt"
+      ]
+    },
+    "ChatMessage": {
+      "title": "ChatMessage",
+      "description": "Individual message inside a ChatRoom with WhatsApp-style edit support.",
+      "type": "object",
+      "properties": {
+        "chatId": { "type": "string", "description": "Parent chat ID." },
+        "senderId": { "type": "string", "description": "Sender UID." },
+        "senderName": { "type": "string", "description": "Sender display name." },
+        "senderEmoji": { "type": "string", "description": "Sender avatar emoji." },
+        "text": { "type": "string", "description": "Message text body." },
+        "edited": { "type": "boolean", "description": "Whether message text was edited." },
+        "replyToId": { "type": "string", "description": "Optional replied message ID." },
+        "replyToPreview": { "type": "string", "description": "Optional replied message snippet." },
+        "replyToSender": { "type": "string", "description": "Optional replied sender name." },
+        "reactions": { "type": "object", "description": "Map of reactor UID to emoji string." },
+        "participantIds": { "type": "array", "description": "Denormalized participant UIDs." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on creation." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp on update." }
+      },
+      "required": [
+        "chatId", "senderId", "senderName", "senderEmoji", "text", "edited",
+        "reactions", "participantIds", "createdAt", "updatedAt"
+      ]
+    },
+    "MomentPost": {
+      "title": "MomentPost",
+      "description": "Social status card shared with contacts.",
+      "type": "object",
+      "properties": {
+        "authorId": { "type": "string", "description": "Author UID." },
+        "authorName": { "type": "string", "description": "Author display name." },
+        "authorHandle": { "type": "string", "description": "Author @id handle." },
+        "authorEmoji": { "type": "string", "description": "Author avatar emoji." },
+        "caption": { "type": "string", "description": "Moment status text." },
+        "moodTag": { "type": "string", "description": "Mood tag." },
+        "gradientIndex": { "type": "integer", "description": "Card gradient palette index (0..7)." },
+        "viewerIds": { "type": "array", "description": "Bounded list of UIDs permitted to view." },
+        "likedBy": { "type": "array", "description": "Bounded list of UIDs who liked." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on creation." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp on update." }
+      },
+      "required": [
+        "authorId", "authorName", "authorHandle", "authorEmoji", "caption",
+        "moodTag", "gradientIndex", "viewerIds", "likedBy", "createdAt", "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserAccount" },
+      "description": "Private user account, approval state, and App Lock settings."
+    },
+    "/users/{userId}/chat_prefs/{chatId}": {
+      "schema": { "$ref": "#/entities/ChatPreference" },
+      "description": "Per-user custom wallpaper settings for each chat."
+    },
+    "/access_requests/{userId}": {
+      "schema": { "$ref": "#/entities/AccessRequest" },
+      "description": "Admin approval queue for incoming Chatgram logins."
+    },
+    "/handles/{handle}": {
+      "schema": { "$ref": "#/entities/PublicProfile" },
+      "description": "Public @id lookup card with online/last-seen presence."
+    },
+    "/chats/{chatId}": {
+      "schema": { "$ref": "#/entities/ChatRoom" },
+      "description": "Direct and group chat rooms scoped to participantIds."
+    },
+    "/chats/{chatId}/messages/{messageId}": {
+      "schema": { "$ref": "#/entities/ChatMessage" },
+      "description": "Real-time messages with WhatsApp-style edit and delete support."
+    },
+    "/moments/{momentId}": {
+      "schema": { "$ref": "#/entities/MomentPost" },
+      "description": "Social moments feed scoped to viewerIds."
+    }
+  }
+}

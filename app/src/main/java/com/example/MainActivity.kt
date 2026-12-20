@@ -1,0 +1,597 @@
+package com.example
+
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AdminPanelSettings
+import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.ChatBubble
+import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.outlined.AdminPanelSettings
+import androidx.compose.material.icons.outlined.ChatBubbleOutline
+import androidx.compose.material.icons.outlined.PersonOutline
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.NavigationBar
+import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationRail
+import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.SnackbarHost
+import androidx.compose.material3.SnackbarHostState
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.ViewModelProvider.AndroidViewModelFactory.Companion.APPLICATION_KEY
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.lifecycle.viewmodel.initializer
+import androidx.lifecycle.viewmodel.viewModelFactory
+import androidx.navigation.NavGraph.Companion.findStartDestination
+import androidx.navigation.NavType
+import androidx.navigation.compose.NavHost
+import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
+import androidx.navigation.compose.rememberNavController
+import androidx.navigation.navArgument
+import com.example.data.ChatgramRepository
+import com.example.data.MomentPost
+import com.example.ui.AdminConsoleScreen
+import com.example.ui.AppLockOverlay
+import com.example.ui.ApprovalGateScreen
+import com.example.ui.AuthScreen
+import com.example.ui.ChatDetailScreen
+import com.example.ui.ChatgramViewModel
+import com.example.ui.ChatsScreen
+import com.example.ui.MomentComposerSheet
+import com.example.ui.MomentViewerDialog
+import com.example.ui.MomentsScreen
+import com.example.ui.NewChatBottomSheet
+import com.example.ui.PendingLoginCredentials
+import com.example.ui.ProfileScreen
+import com.example.ui.WallpaperPickerSheet
+import com.example.ui.theme.ChatgramTheme
+import com.google.firebase.Firebase
+import com.google.firebase.auth.FirebaseAuth
+import com.google.firebase.auth.auth
+import com.google.firebase.firestore.FirebaseFirestore
+import kotlinx.coroutines.launch
+
+const val ROUTE_CHATS = "chats"
+const val ROUTE_MOMENTS = "moments"
+const val ROUTE_ADMIN = "admin"
+const val ROUTE_PROFILE = "profile"
+const val ROUTE_CHAT_DETAIL = "chat/{chatId}"
+
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        setContent {
+            AppContent()
+        }
+    }
+}
+
+@Composable
+fun AppContent() {
+    var currentUser by remember { mutableStateOf(Firebase.auth.currentUser) }
+    var pendingCredentials by remember { mutableStateOf<PendingLoginCredentials?>(null) }
+
+    DisposableEffect(Unit) {
+        val listener = FirebaseAuth.AuthStateListener { auth ->
+            currentUser = auth.currentUser
+        }
+        Firebase.auth.addAuthStateListener(listener)
+        onDispose { Firebase.auth.removeAuthStateListener(listener) }
+    }
+
+    val user = currentUser
+    if (user == null) {
+        ChatgramTheme(darkTheme = true) {
+            AuthScreen(
+                onAuthSuccess = { pending ->
+                    pendingCredentials = pending
+                    currentUser = Firebase.auth.currentUser
+                }
+            )
+        }
+    } else {
+        val uid = user.uid
+        key(uid) {
+            ChatgramMainShell(
+                currentUserId = uid,
+                pendingCredentials = pendingCredentials,
+                onConsumedPendingCredentials = { pendingCredentials = null }
+            )
+        }
+    }
+}
+
+@Composable
+fun ChatgramMainShell(
+    currentUserId: String,
+    pendingCredentials: PendingLoginCredentials?,
+    onConsumedPendingCredentials: () -> Unit
+) {
+    val viewModel: ChatgramViewModel = viewModel(
+        key = currentUserId,
+        factory = viewModelFactory {
+            initializer {
+                val app = checkNotNull(this[APPLICATION_KEY]) {
+                    "APPLICATION_KEY missing from CreationExtras"
+                }
+                val databaseId = app.getString(R.string.firestore_database_id)
+                val db = FirebaseFirestore.getInstance(databaseId)
+                ChatgramViewModel(ChatgramRepository(db), currentUserId)
+            }
+        }
+    )
+
+    val userAccount by viewModel.userAccount.collectAsStateWithLifecycle()
+    val publicProfile by viewModel.publicProfile.collectAsStateWithLifecycle()
+    val accessRequestsState by viewModel.accessRequestsState.collectAsStateWithLifecycle()
+    val chatsState by viewModel.chatsState.collectAsStateWithLifecycle()
+    val momentsState by viewModel.momentsState.collectAsStateWithLifecycle()
+    val activeChatRoom by viewModel.activeChatRoom.collectAsStateWithLifecycle()
+    val activePeerProfile by viewModel.activePeerProfile.collectAsStateWithLifecycle()
+    val activeChatWallpaper by viewModel.activeChatWallpaper.collectAsStateWithLifecycle()
+    val activeMessagesState by viewModel.activeMessagesState.collectAsStateWithLifecycle()
+    val searchedProfile by viewModel.searchedProfile.collectAsStateWithLifecycle()
+    val searchError by viewModel.searchError.collectAsStateWithLifecycle()
+    val isAppLocked by viewModel.isAppLocked.collectAsStateWithLifecycle()
+    val isBusy by viewModel.isBusy.collectAsStateWithLifecycle()
+
+    // Apply username/passcode entered on AuthScreen once provisioned
+    LaunchedEffect(userAccount?.userId, pendingCredentials) {
+        val account = userAccount ?: return@LaunchedEffect
+        val pending = pendingCredentials ?: return@LaunchedEffect
+        val targetHandle = pending.usernameId.ifBlank { account.handle }
+        if (pending.usernameId.length >= 3 || pending.passcode.length >= 4) {
+            val safePasscode = pending.passcode.ifBlank { "0000" }
+            viewModel.submitAccessProfile(
+                displayName = account.displayName.ifBlank { targetHandle },
+                handle = targetHandle,
+                passcode = safePasscode,
+                note = "Submitted via Chatgram Login"
+            )
+        }
+        onConsumedPendingCredentials()
+    }
+
+    // Track Instagram-style live presence & background App Lock
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner, currentUserId) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_START -> viewModel.onForegroundChanged(true)
+                Lifecycle.Event.ON_STOP -> viewModel.onForegroundChanged(false)
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    val darkTheme = userAccount?.darkThemeEnabled ?: true
+
+    ChatgramTheme(darkTheme = darkTheme) {
+        val account = userAccount
+        when {
+            account == null -> {
+                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator()
+                }
+            }
+
+            account.approvalStatus != "approved" && account.role != "admin" -> {
+                ApprovalGateScreen(
+                    userAccount = account,
+                    isBusy = isBusy,
+                    onSubmitRequest = viewModel::submitAccessProfile
+                )
+            }
+
+            isAppLocked -> {
+                AppLockOverlay(onVerifyPin = viewModel::unlockWithPin)
+            }
+
+            else -> {
+                ChatgramApprovedContent(
+                    currentUserId = currentUserId,
+                    viewModel = viewModel,
+                    account = account,
+                    publicProfile = publicProfile,
+                    accessRequestsState = accessRequestsState,
+                    chatsState = chatsState,
+                    momentsState = momentsState,
+                    activeChatRoom = activeChatRoom,
+                    activePeerProfile = activePeerProfile,
+                    activeChatWallpaper = activeChatWallpaper,
+                    activeMessagesState = activeMessagesState,
+                    searchedProfile = searchedProfile,
+                    searchError = searchError,
+                    isBusy = isBusy
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ChatgramApprovedContent(
+    currentUserId: String,
+    viewModel: ChatgramViewModel,
+    account: com.example.data.UserAccount,
+    publicProfile: com.example.data.PublicProfile?,
+    accessRequestsState: com.example.data.UiState<List<com.example.data.AccessRequest>>,
+    chatsState: com.example.data.UiState<List<com.example.data.ChatRoom>>,
+    momentsState: com.example.data.UiState<List<MomentPost>>,
+    activeChatRoom: com.example.data.ChatRoom?,
+    activePeerProfile: com.example.data.PublicProfile?,
+    activeChatWallpaper: com.example.data.ChatWallpaper,
+    activeMessagesState: com.example.data.UiState<List<com.example.data.ChatMessage>>,
+    searchedProfile: com.example.data.PublicProfile?,
+    searchError: String?,
+    isBusy: Boolean
+) {
+    val navController = rememberNavController()
+    val snackbarHostState = remember { SnackbarHostState() }
+    val scope = rememberCoroutineScope()
+
+    var showNewChatSheet by remember { mutableStateOf(false) }
+    var showMomentComposer by remember { mutableStateOf(false) }
+    var showWallpaperSheet by remember { mutableStateOf(false) }
+    var viewingMoment by remember { mutableStateOf<MomentPost?>(null) }
+
+    LaunchedEffect(Unit) {
+        viewModel.events.collect { message ->
+            snackbarHostState.showSnackbar(message)
+        }
+    }
+
+    val isAdmin = account.role == "admin"
+    val topLevelRoutes = if (isAdmin) {
+        setOf(ROUTE_CHATS, ROUTE_MOMENTS, ROUTE_ADMIN, ROUTE_PROFILE)
+    } else {
+        setOf(ROUTE_CHATS, ROUTE_MOMENTS, ROUTE_PROFILE)
+    }
+
+    val navBackStackEntry by navController.currentBackStackEntryAsState()
+    val currentRoute = navBackStackEntry?.destination?.route
+    val showTopLevelNav = currentRoute in topLevelRoutes
+
+    fun navigateTopLevel(route: String) {
+        navController.navigate(route) {
+            popUpTo(navController.graph.findStartDestination().id) { saveState = true }
+            launchSingleTop = true
+            restoreState = true
+        }
+    }
+
+    fun openChat(chatId: String) {
+        viewModel.selectChat(chatId)
+        navController.navigate("chat/$chatId") {
+            launchSingleTop = true
+        }
+    }
+
+    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+        val useRail = maxWidth >= 600.dp
+
+        Scaffold(
+            snackbarHost = { SnackbarHost(hostState = snackbarHostState) },
+            contentWindowInsets = WindowInsets(0, 0, 0, 0),
+            bottomBar = {
+                if (showTopLevelNav && !useRail) {
+                    NavigationBar(windowInsets = WindowInsets.navigationBars) {
+                        NavigationBarItem(
+                            selected = currentRoute == ROUTE_CHATS,
+                            onClick = { navigateTopLevel(ROUTE_CHATS) },
+                            icon = {
+                                Icon(
+                                    imageVector = if (currentRoute == ROUTE_CHATS) Icons.Filled.ChatBubble else Icons.Outlined.ChatBubbleOutline,
+                                    contentDescription = stringResource(R.string.tab_chats)
+                                )
+                            },
+                            label = { Text(stringResource(R.string.tab_chats)) }
+                        )
+                        NavigationBarItem(
+                            selected = currentRoute == ROUTE_MOMENTS,
+                            onClick = { navigateTopLevel(ROUTE_MOMENTS) },
+                            icon = {
+                                Icon(
+                                    imageVector = Icons.Filled.AutoAwesome,
+                                    contentDescription = stringResource(R.string.tab_moments)
+                                )
+                            },
+                            label = { Text(stringResource(R.string.tab_moments)) }
+                        )
+                        if (isAdmin) {
+                            NavigationBarItem(
+                                selected = currentRoute == ROUTE_ADMIN,
+                                onClick = { navigateTopLevel(ROUTE_ADMIN) },
+                                icon = {
+                                    Icon(
+                                        imageVector = if (currentRoute == ROUTE_ADMIN) Icons.Filled.AdminPanelSettings else Icons.Outlined.AdminPanelSettings,
+                                        contentDescription = "Admin"
+                                    )
+                                },
+                                label = { Text("Admin") }
+                            )
+                        }
+                        NavigationBarItem(
+                            selected = currentRoute == ROUTE_PROFILE,
+                            onClick = { navigateTopLevel(ROUTE_PROFILE) },
+                            icon = {
+                                Icon(
+                                    imageVector = if (currentRoute == ROUTE_PROFILE) Icons.Filled.Person else Icons.Outlined.PersonOutline,
+                                    contentDescription = stringResource(R.string.tab_profile)
+                                )
+                            },
+                            label = { Text(stringResource(R.string.tab_profile)) }
+                        )
+                    }
+                }
+            }
+        ) { innerPadding ->
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding)
+            ) {
+                if (showTopLevelNav && useRail) {
+                    NavigationRail {
+                        NavigationRailItem(
+                            selected = currentRoute == ROUTE_CHATS,
+                            onClick = { navigateTopLevel(ROUTE_CHATS) },
+                            icon = {
+                                Icon(
+                                    imageVector = if (currentRoute == ROUTE_CHATS) Icons.Filled.ChatBubble else Icons.Outlined.ChatBubbleOutline,
+                                    contentDescription = stringResource(R.string.tab_chats)
+                                )
+                            },
+                            label = { Text(stringResource(R.string.tab_chats)) }
+                        )
+                        NavigationRailItem(
+                            selected = currentRoute == ROUTE_MOMENTS,
+                            onClick = { navigateTopLevel(ROUTE_MOMENTS) },
+                            icon = {
+                                Icon(
+                                    imageVector = Icons.Filled.AutoAwesome,
+                                    contentDescription = stringResource(R.string.tab_moments)
+                                )
+                            },
+                            label = { Text(stringResource(R.string.tab_moments)) }
+                        )
+                        if (isAdmin) {
+                            NavigationRailItem(
+                                selected = currentRoute == ROUTE_ADMIN,
+                                onClick = { navigateTopLevel(ROUTE_ADMIN) },
+                                icon = {
+                                    Icon(
+                                        imageVector = if (currentRoute == ROUTE_ADMIN) Icons.Filled.AdminPanelSettings else Icons.Outlined.AdminPanelSettings,
+                                        contentDescription = "Admin"
+                                    )
+                                },
+                                label = { Text("Admin") }
+                            )
+                        }
+                        NavigationRailItem(
+                            selected = currentRoute == ROUTE_PROFILE,
+                            onClick = { navigateTopLevel(ROUTE_PROFILE) },
+                            icon = {
+                                Icon(
+                                    imageVector = if (currentRoute == ROUTE_PROFILE) Icons.Filled.Person else Icons.Outlined.PersonOutline,
+                                    contentDescription = stringResource(R.string.tab_profile)
+                                )
+                            },
+                            label = { Text(stringResource(R.string.tab_profile)) }
+                        )
+                    }
+                }
+
+                NavHost(
+                    navController = navController,
+                    startDestination = ROUTE_CHATS,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    composable(ROUTE_CHATS) {
+                        ChatsScreen(
+                            currentUserId = currentUserId,
+                            userAccount = account,
+                            chatsState = chatsState,
+                            momentsState = momentsState,
+                            searchedProfile = searchedProfile,
+                            searchError = searchError,
+                            onLookupId = viewModel::lookupInstagramId,
+                            onClearLookup = viewModel::clearIdLookup,
+                            onStartDirectChat = { handle ->
+                                viewModel.startDirectChat(handle) { chatId -> openChat(chatId) }
+                            },
+                            onOpenChat = ::openChat,
+                            onOpenNewChatSheet = {
+                                viewModel.clearIdLookup()
+                                showNewChatSheet = true
+                            },
+                            onOpenMomentComposer = { showMomentComposer = true },
+                            onViewMoment = { viewingMoment = it },
+                            onDeleteChat = { room -> viewModel.deleteSingleChat(room) {} },
+                            onDeleteAllChats = viewModel::deleteAllChats,
+                            onLockNow = viewModel::lockAppNow
+                        )
+                    }
+
+                    composable(ROUTE_MOMENTS) {
+                        MomentsScreen(
+                            currentUserId = currentUserId,
+                            momentsState = momentsState,
+                            onOpenMomentComposer = { showMomentComposer = true },
+                            onToggleLike = viewModel::toggleMomentLike,
+                            onDeleteMoment = viewModel::deleteMoment
+                        )
+                    }
+
+                    if (isAdmin) {
+                        composable(ROUTE_ADMIN) {
+                            AdminConsoleScreen(
+                                userAccount = account,
+                                requestsState = accessRequestsState,
+                                isBusy = isBusy,
+                                onReviewRequest = viewModel::reviewAccessRequest,
+                                onSaveAppLock = viewModel::updateAppLock,
+                                onLockNow = viewModel::lockAppNow,
+                                onToggleDarkTheme = viewModel::toggleDarkTheme
+                            )
+                        }
+                    }
+
+                    composable(ROUTE_PROFILE) {
+                        ProfileScreen(
+                            userAccount = account,
+                            publicProfile = publicProfile,
+                            isBusy = isBusy,
+                            onSaveProfile = viewModel::updateProfile,
+                            onSaveAppLock = viewModel::updateAppLock,
+                            onLockNow = viewModel::lockAppNow,
+                            onToggleDarkTheme = viewModel::toggleDarkTheme,
+                            onNotify = { msg -> scope.launch { snackbarHostState.showSnackbar(msg) } }
+                        )
+                    }
+
+                    composable(
+                        route = ROUTE_CHAT_DETAIL,
+                        arguments = listOf(navArgument("chatId") { type = NavType.StringType })
+                    ) { entry ->
+                        val chatId = entry.arguments?.getString("chatId").orEmpty()
+                        LaunchedEffect(chatId) {
+                            viewModel.selectChat(chatId)
+                        }
+                        ChatDetailScreen(
+                            currentUserId = currentUserId,
+                            room = activeChatRoom,
+                            peerProfile = activePeerProfile,
+                            wallpaper = activeChatWallpaper,
+                            messagesState = activeMessagesState,
+                            onBack = {
+                                viewModel.selectChat(null)
+                                navController.popBackStack()
+                            },
+                            onSendMessage = { room, text, replyTo ->
+                                viewModel.sendMessage(room, text, replyTo)
+                            },
+                            onEditMessage = viewModel::editMessage,
+                            onToggleReaction = viewModel::toggleReaction,
+                            onDeleteMessage = viewModel::deleteMessage,
+                            onClearMessages = viewModel::clearChatMessages,
+                            onDeleteChat = { room ->
+                                viewModel.deleteSingleChat(room) {
+                                    viewModel.selectChat(null)
+                                    navController.popBackStack()
+                                }
+                            },
+                            onOpenWallpaperPicker = { showWallpaperSheet = true },
+                            onNotify = { msg -> scope.launch { snackbarHostState.showSnackbar(msg) } }
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    if (showNewChatSheet) {
+        NewChatBottomSheet(
+            isBusy = isBusy,
+            searchedProfile = searchedProfile,
+            searchError = searchError,
+            onLookupId = viewModel::lookupInstagramId,
+            onDismiss = {
+                viewModel.clearIdLookup()
+                showNewChatSheet = false
+            },
+            onStartDirectChat = { handle ->
+                viewModel.startDirectChat(handle) { chatId ->
+                    viewModel.clearIdLookup()
+                    showNewChatSheet = false
+                    openChat(chatId)
+                }
+            },
+            onCreateGroup = { title, subtitle, joinable ->
+                viewModel.createGroup(title, subtitle, joinable) { chatId ->
+                    showNewChatSheet = false
+                    openChat(chatId)
+                }
+            },
+            onJoinByCode = { code ->
+                viewModel.joinGroupByCode(code) { chatId ->
+                    showNewChatSheet = false
+                    openChat(chatId)
+                }
+            },
+            onOpenSavedNotes = {
+                viewModel.openSavedNotes { chatId ->
+                    showNewChatSheet = false
+                    openChat(chatId)
+                }
+            }
+        )
+    }
+
+    if (showWallpaperSheet && activeChatRoom != null) {
+        WallpaperPickerSheet(
+            currentWallpaper = activeChatWallpaper,
+            onDismiss = { showWallpaperSheet = false },
+            onSelectWallpaper = { wp ->
+                viewModel.setWallpaper(activeChatRoom.id, wp)
+                showWallpaperSheet = false
+            }
+        )
+    }
+
+    if (showMomentComposer) {
+        MomentComposerSheet(
+            isBusy = isBusy,
+            onDismiss = { showMomentComposer = false },
+            onPostMoment = { caption, mood, gradient ->
+                viewModel.postMoment(caption, mood, gradient) {
+                    showMomentComposer = false
+                }
+            }
+        )
+    }
+
+    viewingMoment?.let { moment ->
+        MomentViewerDialog(
+            moment = moment,
+            currentUserId = currentUserId,
+            onDismiss = { viewingMoment = null },
+            onToggleLike = {
+                viewModel.toggleMomentLike(moment)
+                viewingMoment = null
+            }
+        )
+    }
+}

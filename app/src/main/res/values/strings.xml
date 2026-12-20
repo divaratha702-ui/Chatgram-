@@ -1,0 +1,18 @@
+<resources>
+    <string name="app_name">Chatgram</string>
+    <string name="tagline">Fast chats, group rooms &amp; live moments</string>
+    <string name="sign_in_google">Continue with Google</string>
+    <string name="sign_out">Sign out</string>
+    <string name="tab_chats">Chats</string>
+    <string name="tab_moments">Moments</string>
+    <string name="tab_profile">Profile</string>
+    <string name="new_chat">New chat</string>
+    <string name="search_chats_hint">Search conversations or people</string>
+    <string name="empty_chats_title">Start your first conversation</string>
+    <string name="empty_chats_body">Message a friend by @handle, spin up a group room, or jot down saved notes.</string>
+    <string name="empty_moments_title">No moments yet</string>
+    <string name="empty_moments_body">Share what you are up to with your Chatgram circle.</string>
+    <string name="type_message_hint">Message…</string>
+    <string name="send_message">Send message</string>
+    <string name="back">Back</string>
+</resources>

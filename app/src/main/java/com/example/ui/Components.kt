@@ -1,0 +1,675 @@
+package com.example.ui
+
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AlternateEmail
+import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.GroupAdd
+import androidx.compose.material.icons.filled.Key
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.outlined.FavoriteBorder
+import androidx.compose.material3.Button
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SegmentedButton
+import androidx.compose.material3.SegmentedButtonDefaults
+import androidx.compose.material3.SingleChoiceSegmentedButtonRow
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import com.example.data.ChatWallpaper
+import com.example.data.MomentPost
+import com.example.data.PublicProfile
+import com.example.ui.theme.AccentPalette
+import com.example.ui.theme.OnlineGreen
+import com.google.firebase.Timestamp
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+data class PresenceDisplay(
+    val label: String,
+    val isLiveOnline: Boolean
+)
+
+fun formatInstagramPresence(profile: PublicProfile?): PresenceDisplay {
+    if (profile == null) return PresenceDisplay("Chatgram", false)
+    val last = profile.lastActiveAt?.toDate()
+    val diffMs = if (last != null) (Date().time - last.time).coerceAtLeast(0L) else Long.MAX_VALUE
+    val mins = diffMs / 60_000L
+    if (profile.presenceStatus == "online" && mins < 3L) {
+        return PresenceDisplay("Active now", true)
+    }
+    if (last == null) return PresenceDisplay("Offline", false)
+    val label = when {
+        mins < 1L -> "Active just now"
+        mins < 60L -> "Active ${mins}m ago"
+        mins < 60L * 24L -> "Last seen today at ${SimpleDateFormat("h:mm a", Locale.getDefault()).format(last)}"
+        mins < 60L * 48L -> "Last seen yesterday at ${SimpleDateFormat("h:mm a", Locale.getDefault()).format(last)}"
+        else -> "Last seen ${SimpleDateFormat("MMM d, h:mm a", Locale.getDefault()).format(last)}"
+    }
+    return PresenceDisplay(label, false)
+}
+
+@Composable
+fun ChatgramAvatar(
+    emoji: String,
+    accentIndex: Long,
+    size: Dp = 48.dp,
+    hasRing: Boolean = false,
+    showOnlineDot: Boolean = false
+) {
+    val pair = AccentPalette[(accentIndex.toInt().coerceAtLeast(0)) % AccentPalette.size]
+    Box(modifier = Modifier.size(size + if (hasRing) 6.dp else 0.dp)) {
+        val innerMod = if (hasRing) {
+            Modifier
+                .fillMaxSize()
+                .clip(CircleShape)
+                .border(2.dp, Brush.linearGradient(listOf(pair.first, pair.second)), CircleShape)
+                .padding(3.dp)
+        } else {
+            Modifier.fillMaxSize()
+        }
+        Box(
+            modifier = innerMod
+                .clip(CircleShape)
+                .background(Brush.linearGradient(listOf(pair.first, pair.second))),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = emoji.ifBlank { "💬" },
+                fontSize = (size.value * 0.44f).sp
+            )
+        }
+        if (showOnlineDot) {
+            Box(
+                modifier = Modifier
+                    .size(14.dp)
+                    .align(Alignment.BottomEnd)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colorScheme.surface)
+                    .padding(2.dp)
+                    .clip(CircleShape)
+                    .background(OnlineGreen)
+            )
+        }
+    }
+}
+
+fun formatRelativeTimestamp(timestamp: Timestamp?): String {
+    if (timestamp == null) return "Just now"
+    val date = timestamp.toDate()
+    val diffMs = Date().time - date.time
+    val mins = diffMs / 60_000L
+    return when {
+        mins < 1 -> "Now"
+        mins < 60 -> "${mins}m"
+        mins < 60 * 24 -> SimpleDateFormat("h:mm a", Locale.getDefault()).format(date)
+        mins < 60 * 48 -> "Yesterday"
+        else -> SimpleDateFormat("MMM d", Locale.getDefault()).format(date)
+    }
+}
+
+fun wallpaperColors(wallpaper: ChatWallpaper): Pair<Color, Color> = when (wallpaper) {
+    ChatWallpaper.OBSIDIAN -> Color(0xFF07070F) to Color(0xFF121022)
+    ChatWallpaper.VIOLET_AURORA -> Color(0xFF1D0B3B) to Color(0xFF4C1D95)
+    ChatWallpaper.MIDNIGHT_TEAL -> Color(0xFF042F2E) to Color(0xFF0F766E)
+    ChatWallpaper.SUNSET_CORAL -> Color(0xFF450A0A) to Color(0xFF9D174D)
+    ChatWallpaper.EMERALD_MATRIX -> Color(0xFF022C22) to Color(0xFF065F46)
+    ChatWallpaper.ROYAL_GOLD -> Color(0xFF271702) to Color(0xFF78350F)
+    ChatWallpaper.STARRY_INDIGO -> Color(0xFF0F172A) to Color(0xFF1E3A8A)
+    ChatWallpaper.ROSE_VELVET -> Color(0xFF3B0764) to Color(0xFF831843)
+}
+
+@Composable
+fun ChatWallpaperBackdrop(wallpaper: ChatWallpaper) {
+    val (c1, c2) = wallpaperColors(wallpaper)
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Brush.verticalGradient(listOf(c1, c2, c1)))
+    ) {
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            val dotColor = Color.White.copy(alpha = 0.055f)
+            val step = 56.dp.toPx()
+            var y = step / 2f
+            while (y < size.height) {
+                var x = step / 2f
+                while (x < size.width) {
+                    drawCircle(
+                        color = dotColor,
+                        radius = if (((x + y).toInt() % 3) == 0) 3.dp.toPx() else 1.5.dp.toPx(),
+                        center = Offset(x, y)
+                    )
+                    x += step
+                }
+                y += step
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+fun WallpaperPickerSheet(
+    currentWallpaper: ChatWallpaper,
+    onDismiss: () -> Unit,
+    onSelectWallpaper: (ChatWallpaper) -> Unit
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 20.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            Text("Chat Wallpaper", style = MaterialTheme.typography.headlineSmall)
+            Text(
+                text = "Set a custom backdrop just for this conversation",
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                ChatWallpaper.entries.forEach { wp ->
+                    val (c1, c2) = wallpaperColors(wp)
+                    val selected = wp == currentWallpaper
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        modifier = Modifier
+                            .width(78.dp)
+                            .clip(RoundedCornerShape(16.dp))
+                            .clickable { onSelectWallpaper(wp) }
+                            .padding(4.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(62.dp)
+                                .clip(RoundedCornerShape(16.dp))
+                                .background(Brush.linearGradient(listOf(c1, c2)))
+                                .then(
+                                    if (selected) Modifier.border(3.dp, MaterialTheme.colorScheme.secondary, RoundedCornerShape(16.dp))
+                                    else Modifier.border(1.dp, Color.White.copy(alpha = 0.2f), RoundedCornerShape(16.dp))
+                                )
+                        )
+                        Spacer(modifier = Modifier.height(6.dp))
+                        Text(
+                            text = wp.label,
+                            style = MaterialTheme.typography.labelSmall,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+            Spacer(modifier = Modifier.height(10.dp))
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun NewChatBottomSheet(
+    isBusy: Boolean,
+    searchedProfile: PublicProfile?,
+    searchError: String?,
+    onLookupId: (String) -> Unit,
+    onDismiss: () -> Unit,
+    onStartDirectChat: (String) -> Unit,
+    onCreateGroup: (String, String, Boolean) -> Unit,
+    onJoinByCode: (String) -> Unit,
+    onOpenSavedNotes: () -> Unit
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var selectedMode by remember { mutableStateOf(0) }
+    var handleInput by remember { mutableStateOf("") }
+    var groupTitle by remember { mutableStateOf("") }
+    var groupSubtitle by remember { mutableStateOf("") }
+    var joinableByCode by remember { mutableStateOf(true) }
+    var roomCodeInput by remember { mutableStateOf("") }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 20.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            Text(
+                text = "Start a conversation",
+                style = MaterialTheme.typography.headlineSmall
+            )
+
+            SingleChoiceSegmentedButtonRow(modifier = Modifier.fillMaxWidth()) {
+                val labels = listOf("Find @ID", "New Group", "Join Code")
+                labels.forEachIndexed { index, label ->
+                    SegmentedButton(
+                        selected = selectedMode == index,
+                        onClick = { selectedMode = index },
+                        shape = SegmentedButtonDefaults.itemShape(index = index, count = labels.size),
+                        modifier = Modifier.testTag("new_chat_mode_$index")
+                    ) {
+                        Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+            }
+
+            when (selectedMode) {
+                0 -> {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        OutlinedTextField(
+                            value = handleInput,
+                            onValueChange = { handleInput = it },
+                            label = { Text("Instagram-style @id") },
+                            placeholder = { Text("e.g. diva_king") },
+                            leadingIcon = { Icon(Icons.Filled.AlternateEmail, contentDescription = null) },
+                            singleLine = true,
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("direct_handle_input")
+                        )
+                        Button(
+                            onClick = { onLookupId(handleInput) },
+                            enabled = !isBusy && handleInput.isNotBlank(),
+                            modifier = Modifier
+                                .height(54.dp)
+                                .testTag("lookup_id_button")
+                        ) {
+                            Icon(Icons.Filled.Search, contentDescription = "Find ID")
+                        }
+                    }
+
+                    if (!searchError.isNullOrBlank()) {
+                        Text(
+                            text = searchError,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error
+                        )
+                    }
+
+                    searchedProfile?.let { profile ->
+                        val presence = formatInstagramPresence(profile)
+                        Surface(
+                            shape = RoundedCornerShape(18.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(14.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                ChatgramAvatar(
+                                    emoji = profile.avatarEmoji,
+                                    accentIndex = profile.accentIndex,
+                                    size = 48.dp,
+                                    showOnlineDot = presence.isLiveOnline
+                                )
+                                Spacer(modifier = Modifier.width(12.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(profile.displayName, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                                    Text("@${profile.handle} · ${presence.label}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+                                }
+                                Button(onClick = { onStartDirectChat(profile.handle) }) {
+                                    Text("Message")
+                                }
+                            }
+                        }
+                    }
+
+                    Button(
+                        onClick = { onStartDirectChat(handleInput) },
+                        enabled = !isBusy && handleInput.isNotBlank(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(50.dp)
+                            .testTag("start_direct_chat_button")
+                    ) {
+                        Text("Message @${handleInput.trim().removePrefix("@").ifBlank { "id" }}")
+                    }
+
+                    OutlinedButton(
+                        onClick = onOpenSavedNotes,
+                        enabled = !isBusy,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(48.dp)
+                            .testTag("open_saved_notes_button")
+                    ) {
+                        Icon(Icons.Filled.Bookmark, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Open Saved Notes")
+                    }
+                }
+
+                1 -> {
+                    OutlinedTextField(
+                        value = groupTitle,
+                        onValueChange = { groupTitle = it.take(60) },
+                        label = { Text("Group name") },
+                        placeholder = { Text("Royal Squad") },
+                        leadingIcon = { Icon(Icons.Filled.GroupAdd, contentDescription = null) },
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("group_title_input")
+                    )
+                    OutlinedTextField(
+                        value = groupSubtitle,
+                        onValueChange = { groupSubtitle = it.take(80) },
+                        label = { Text("Topic (optional)") },
+                        placeholder = { Text("Plans, memes & updates") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text("Allow joining by room code", style = MaterialTheme.typography.titleSmall)
+                            Text(
+                                "Anyone with the code can join",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Switch(checked = joinableByCode, onCheckedChange = { joinableByCode = it })
+                    }
+                    Button(
+                        onClick = { onCreateGroup(groupTitle, groupSubtitle, joinableByCode) },
+                        enabled = !isBusy && groupTitle.isNotBlank(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(50.dp)
+                            .testTag("create_group_button")
+                    ) {
+                        Text("Create Group Room")
+                    }
+                }
+
+                2 -> {
+                    OutlinedTextField(
+                        value = roomCodeInput,
+                        onValueChange = { roomCodeInput = it },
+                        label = { Text("Group Room Code") },
+                        placeholder = { Text("e.g. cg-k7m2p4") },
+                        leadingIcon = { Icon(Icons.Filled.Key, contentDescription = null) },
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("join_code_input")
+                    )
+                    Button(
+                        onClick = { onJoinByCode(roomCodeInput) },
+                        enabled = !isBusy && roomCodeInput.isNotBlank(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(50.dp)
+                            .testTag("join_group_button")
+                    ) {
+                        Text("Join Room")
+                    }
+                }
+            }
+            Spacer(modifier = Modifier.height(8.dp))
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
+@Composable
+fun MomentComposerSheet(
+    isBusy: Boolean,
+    onDismiss: () -> Unit,
+    onPostMoment: (String, String, Long) -> Unit
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var caption by remember { mutableStateOf("") }
+    val moods = listOf("Building", "Chilling", "Coffee", "Music", "Travel", "Gaming")
+    var selectedMood by remember { mutableStateOf(moods.first()) }
+    var gradientIndex by remember { mutableLongStateOf(0L) }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 20.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
+        ) {
+            Text(
+                text = "Share a Moment",
+                style = MaterialTheme.typography.headlineSmall
+            )
+
+            OutlinedTextField(
+                value = caption,
+                onValueChange = { caption = it.take(280) },
+                label = { Text("What's your vibe right now?") },
+                placeholder = { Text("Late night coding with filter coffee…") },
+                minLines = 3,
+                maxLines = 5,
+                supportingText = { Text("${caption.length}/280") },
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("moment_caption_input")
+            )
+
+            Text("Mood", style = MaterialTheme.typography.titleSmall)
+            FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                moods.forEach { mood ->
+                    FilterChip(
+                        selected = selectedMood == mood,
+                        onClick = { selectedMood = mood },
+                        label = { Text(mood) }
+                    )
+                }
+            }
+
+            Text("Card Backdrop", style = MaterialTheme.typography.titleSmall)
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                AccentPalette.forEachIndexed { idx, pair ->
+                    val isSelected = gradientIndex == idx.toLong()
+                    Box(
+                        modifier = Modifier
+                            .size(48.dp)
+                            .clip(CircleShape)
+                            .clickable { gradientIndex = idx.toLong() }
+                            .padding(if (isSelected) 2.dp else 6.dp)
+                            .clip(CircleShape)
+                            .background(Brush.linearGradient(listOf(pair.first, pair.second)))
+                            .then(
+                                if (isSelected) Modifier.border(3.dp, MaterialTheme.colorScheme.onSurface, CircleShape)
+                                else Modifier
+                            )
+                    )
+                }
+            }
+
+            Button(
+                onClick = { onPostMoment(caption, selectedMood, gradientIndex) },
+                enabled = !isBusy && caption.isNotBlank(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(50.dp)
+                    .testTag("post_moment_button")
+            ) {
+                Text("Post Moment")
+            }
+            Spacer(modifier = Modifier.height(8.dp))
+        }
+    }
+}
+
+@Composable
+fun MomentViewerDialog(
+    moment: MomentPost,
+    currentUserId: String,
+    onDismiss: () -> Unit,
+    onToggleLike: () -> Unit
+) {
+    val pair = AccentPalette[(moment.gradientIndex.toInt().coerceAtLeast(0)) % AccentPalette.size]
+    val liked = currentUserId in moment.likedBy
+
+    Dialog(onDismissRequest = onDismiss) {
+        Surface(
+            shape = RoundedCornerShape(28.dp),
+            tonalElevation = 8.dp,
+            modifier = Modifier.fillMaxWidth()
+        ) {
+            Box(
+                modifier = Modifier
+                    .background(Brush.linearGradient(listOf(pair.first, pair.second)))
+                    .padding(22.dp)
+            ) {
+                Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(moment.authorEmoji, fontSize = 26.sp)
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Column {
+                                Text(
+                                    text = moment.authorName,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = Color.White,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(
+                                    text = "@${moment.authorHandle} · ${formatRelativeTimestamp(moment.createdAt)}",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = Color.White.copy(alpha = 0.85f)
+                                )
+                            }
+                        }
+                        IconButton(onClick = onDismiss) {
+                            Icon(Icons.Filled.Close, contentDescription = "Close", tint = Color.White)
+                        }
+                    }
+
+                    Surface(
+                        color = Color.White.copy(alpha = 0.2f),
+                        shape = RoundedCornerShape(20.dp)
+                    ) {
+                        Text(
+                            text = moment.moodTag,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = Color.White,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                        )
+                    }
+
+                    Text(
+                        text = moment.caption,
+                        style = MaterialTheme.typography.headlineSmall,
+                        color = Color.White
+                    )
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.End,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Surface(
+                            onClick = onToggleLike,
+                            shape = CircleShape,
+                            color = Color.White.copy(alpha = 0.22f)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = if (liked) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
+                                    contentDescription = "Like moment",
+                                    tint = if (liked) Color(0xFFFFD1DC) else Color.White,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = "${moment.likedBy.size}",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = Color.White
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

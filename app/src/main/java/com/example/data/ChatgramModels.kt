@@ -1,0 +1,145 @@
+package com.example.data
+
+import androidx.annotation.Keep
+import com.google.firebase.Timestamp
+import com.google.firebase.firestore.DocumentId
+import com.google.firebase.firestore.IgnoreExtraProperties
+import com.google.firebase.firestore.ServerTimestamp
+
+sealed interface UiState<out T> {
+    data object Loading : UiState<Nothing>
+    data class Success<T>(val data: T) : UiState<T>
+    data class Error(val message: String) : UiState<Nothing>
+}
+
+@Keep
+@IgnoreExtraProperties
+data class UserAccount(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val email: String = "",
+    val displayName: String = "",
+    val handle: String = "",
+    val role: String = "member",
+    val approvalStatus: String = "pending",
+    val notificationsEnabled: Boolean = true,
+    val darkThemeEnabled: Boolean = true,
+    val appLockEnabled: Boolean = false,
+    val appLockPinHash: String = "",
+    val lockOnBackground: Boolean = true,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class AccessRequest(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val email: String = "",
+    val displayName: String = "",
+    val handle: String = "",
+    val passcodeHash: String = "",
+    val note: String = "",
+    val status: String = "pending",
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class ChatPreference(
+    @DocumentId val id: String = "",
+    val chatId: String = "",
+    val wallpaperId: String = "obsidian",
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class PublicProfile(
+    @DocumentId val id: String = "",
+    val userId: String = "",
+    val handle: String = "",
+    val displayName: String = "",
+    val bio: String = "",
+    val statusText: String = "",
+    val avatarEmoji: String = "💬",
+    val accentIndex: Long = 0L,
+    val presenceStatus: String = "online",
+    @ServerTimestamp val lastActiveAt: Timestamp? = null,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class ChatRoom(
+    @DocumentId val id: String = "",
+    val title: String = "",
+    val roomType: String = "direct",
+    val createdBy: String = "",
+    val participantIds: List<String> = emptyList(),
+    val participantNames: Map<String, String> = emptyMap(),
+    val participantHandles: Map<String, String> = emptyMap(),
+    val joinableByCode: Boolean = false,
+    val inviteCode: String = "",
+    val subtitle: String = "",
+    val lastMessageText: String = "",
+    val lastMessageSenderName: String = "",
+    @ServerTimestamp val lastMessageAt: Timestamp? = null,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class ChatMessage(
+    @DocumentId val id: String = "",
+    val chatId: String = "",
+    val senderId: String = "",
+    val senderName: String = "",
+    val senderEmoji: String = "💬",
+    val text: String = "",
+    val edited: Boolean = false,
+    val replyToId: String = "",
+    val replyToPreview: String = "",
+    val replyToSender: String = "",
+    val reactions: Map<String, String> = emptyMap(),
+    val participantIds: List<String> = emptyList(),
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class MomentPost(
+    @DocumentId val id: String = "",
+    val authorId: String = "",
+    val authorName: String = "",
+    val authorHandle: String = "",
+    val authorEmoji: String = "✨",
+    val caption: String = "",
+    val moodTag: String = "Chilling",
+    val gradientIndex: Long = 0L,
+    val viewerIds: List<String> = emptyList(),
+    val likedBy: List<String> = emptyList(),
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+enum class ChatWallpaper(val id: String, val label: String) {
+    OBSIDIAN("obsidian", "Obsidian"),
+    VIOLET_AURORA("aurora", "Violet Aurora"),
+    MIDNIGHT_TEAL("teal", "Midnight Teal"),
+    SUNSET_CORAL("coral", "Sunset Glow"),
+    EMERALD_MATRIX("matrix", "Emerald Pulse"),
+    ROYAL_GOLD("gold", "Crown Gold"),
+    STARRY_INDIGO("indigo", "Starry Sky"),
+    ROSE_VELVET("velvet", "Rose Velvet");
+
+    companion object {
+        fun fromId(raw: String?): ChatWallpaper =
+            entries.firstOrNull { it.id == raw } ?: OBSIDIAN
+    }
+}
