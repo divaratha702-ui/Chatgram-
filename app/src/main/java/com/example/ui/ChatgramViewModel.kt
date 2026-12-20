@@ -4,6 +4,7 @@ import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.AccessRequest
+import com.example.data.CallSession
 import com.example.data.ChatMessage
 import com.example.data.ChatPreference
 import com.example.data.ChatRoom
@@ -81,6 +82,24 @@ class ChatgramViewModel(
             initialValue = null
         )
 
+    val chatPrefsMap: StateFlow<Map<String, ChatPreference>> = userAccount
+        .flatMapLatest { account ->
+            if (account?.approvalStatus == "approved") {
+                repository.observeAllChatPreferences(currentUserId)
+            } else {
+                flowOf(emptyMap())
+            }
+        }
+        .catch { error ->
+            unwrapFirestoreOrRethrow(error, "observeAllChatPreferences")
+            emit(emptyMap())
+        }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+            initialValue = emptyMap()
+        )
+
     val accessRequestsState: StateFlow<UiState<List<AccessRequest>>> = userAccount
         .flatMapLatest { account ->
             if (account?.role == "admin") {
@@ -136,6 +155,27 @@ class ChatgramViewModel(
             scope = viewModelScope,
             started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
             initialValue = UiState.Loading
+        )
+
+    val activeCallSession: StateFlow<CallSession?> = userAccount
+        .flatMapLatest { account ->
+            if (account?.approvalStatus == "approved") {
+                repository.observeCalls(currentUserId)
+                    .map { calls ->
+                        calls.firstOrNull { it.status == "ringing" || it.status == "active" }
+                    }
+            } else {
+                flowOf(null)
+            }
+        }
+        .catch { error ->
+            unwrapFirestoreOrRethrow(error, "observeCalls")
+            emit(null)
+        }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+            initialValue = null
         )
 
     val activeChatRoom: StateFlow<ChatRoom?> = _selectedChatId
@@ -210,6 +250,7 @@ class ChatgramViewModel(
         )
 
     private var hasInitializedLockCheck = false
+    private var lastTypingSentMs = 0L
 
     init {
         viewModelScope.launch {
@@ -224,6 +265,10 @@ class ChatgramViewModel(
                     _events.tryEmit(error.localizedMessage ?: "Failed to initialize Chatgram")
                 }
         }
+    }
+
+    fun emitMessage(msg: String) {
+        _events.tryEmit(msg)
     }
 
     fun onForegroundChanged(isForeground: Boolean) {
@@ -300,6 +345,34 @@ class ChatgramViewModel(
         }
     }
 
+    fun setUserBlocked(targetUserId: String, blocked: Boolean) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            repository.setUserBlocked(targetUserId, blocked)
+                .onSuccess {
+                    _events.tryEmit(if (blocked) "User blocked" else "User unblocked")
+                }
+                .onFailure { _events.tryEmit(it.localizedMessage ?: "Could not update block list") }
+            _isBusy.value = false
+        }
+    }
+
+    fun setChatPinned(chatId: String, pinned: Boolean) {
+        viewModelScope.launch {
+            repository.updateChatPreference(chatId = chatId, pinned = pinned)
+                .onSuccess { _events.tryEmit(if (pinned) "Chat pinned" else "Chat unpinned") }
+                .onFailure { _events.tryEmit(it.localizedMessage ?: "Could not update pin") }
+        }
+    }
+
+    fun setChatMuted(chatId: String, muted: Boolean) {
+        viewModelScope.launch {
+            repository.updateChatPreference(chatId = chatId, muted = muted)
+                .onSuccess { _events.tryEmit(if (muted) "Notifications muted" else "Notifications unmuted") }
+                .onFailure { _events.tryEmit(it.localizedMessage ?: "Could not update mute") }
+        }
+    }
+
     fun lookupInstagramId(rawHandle: String) {
         if (rawHandle.isBlank()) {
             _searchedProfile.value = null
@@ -330,7 +403,29 @@ class ChatgramViewModel(
     }
 
     fun selectChat(chatId: String?) {
+        val previous = _selectedChatId.value
+        if (previous != null && previous != chatId) {
+            val name = publicProfile.value?.displayName ?: userAccount.value?.displayName ?: ""
+            viewModelScope.launch { repository.setTypingStatus(previous, name, false) }
+        }
         _selectedChatId.value = chatId
+        if (!chatId.isNullOrBlank()) {
+            viewModelScope.launch { repository.markChatAsRead(chatId) }
+        }
+    }
+
+    fun markChatAsRead(chatId: String) {
+        viewModelScope.launch { repository.markChatAsRead(chatId) }
+    }
+
+    fun onTypingChanged(chatId: String, isTyping: Boolean) {
+        val name = publicProfile.value?.displayName ?: userAccount.value?.displayName ?: "Member"
+        val now = System.currentTimeMillis()
+        if (isTyping && now - lastTypingSentMs < 2500L) return
+        lastTypingSentMs = if (isTyping) now else 0L
+        viewModelScope.launch {
+            repository.setTypingStatus(chatId, name, isTyping)
+        }
     }
 
     fun startDirectChat(handle: String, onChatReady: (String) -> Unit) {
@@ -388,6 +483,37 @@ class ChatgramViewModel(
         }
     }
 
+    fun addGroupMember(room: ChatRoom, handle: String) {
+        val senderName = publicProfile.value?.displayName ?: userAccount.value?.displayName ?: "Admin"
+        val senderEmoji = publicProfile.value?.avatarEmoji ?: "👑"
+        viewModelScope.launch {
+            _isBusy.value = true
+            repository.addGroupMemberByHandle(room, handle)
+                .onSuccess {
+                    val clean = handle.trim().removePrefix("@").lowercase()
+                    _events.tryEmit("Added @$clean to group")
+                    repository.sendMessage(
+                        room = room,
+                        senderName = senderName,
+                        senderEmoji = senderEmoji,
+                        text = "👋 Added @$clean to ${room.title}"
+                    )
+                }
+                .onFailure { _events.tryEmit(it.localizedMessage ?: "Could not add member") }
+            _isBusy.value = false
+        }
+    }
+
+    fun removeGroupMember(room: ChatRoom, targetUserId: String) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            repository.removeGroupMember(room, targetUserId)
+                .onSuccess { _events.tryEmit("Member removed") }
+                .onFailure { _events.tryEmit(it.localizedMessage ?: "Could not remove member") }
+            _isBusy.value = false
+        }
+    }
+
     fun setWallpaper(chatId: String, wallpaper: ChatWallpaper) {
         viewModelScope.launch {
             repository.setChatWallpaper(chatId, wallpaper.id)
@@ -432,13 +558,66 @@ class ChatgramViewModel(
     }
 
     fun sendMessage(room: ChatRoom, text: String, replyTo: ChatMessage? = null) {
-        val senderName = publicProfile.value?.displayName
-            ?: userAccount.value?.displayName
-            ?: "Member"
+        val senderName = publicProfile.value?.displayName ?: userAccount.value?.displayName ?: "Member"
         val senderEmoji = publicProfile.value?.avatarEmoji ?: "💬"
         viewModelScope.launch {
             repository.sendMessage(room, senderName, senderEmoji, text, replyTo)
                 .onFailure { _events.tryEmit(it.localizedMessage ?: "Message failed to send") }
+        }
+    }
+
+    fun sendMediaMessage(
+        room: ChatRoom,
+        text: String,
+        messageType: String,
+        mediaBase64: String,
+        fileName: String = "",
+        mimeType: String = "",
+        durationSec: Long = 0L,
+        replyTo: ChatMessage? = null
+    ) {
+        val senderName = publicProfile.value?.displayName ?: userAccount.value?.displayName ?: "Member"
+        val senderEmoji = publicProfile.value?.avatarEmoji ?: "💬"
+        viewModelScope.launch {
+            _isBusy.value = true
+            repository.sendMessage(
+                room = room,
+                senderName = senderName,
+                senderEmoji = senderEmoji,
+                text = text,
+                replyTo = replyTo,
+                messageType = messageType,
+                mediaBase64 = mediaBase64,
+                fileName = fileName,
+                mimeType = mimeType,
+                mediaDurationSec = durationSec
+            ).onFailure { _events.tryEmit(it.localizedMessage ?: "Could not send attachment") }
+            _isBusy.value = false
+        }
+    }
+
+    fun forwardMessage(targetRoom: ChatRoom, source: ChatMessage) {
+        val senderName = publicProfile.value?.displayName ?: userAccount.value?.displayName ?: "Member"
+        val senderEmoji = publicProfile.value?.avatarEmoji ?: "💬"
+        viewModelScope.launch {
+            _isBusy.value = true
+            repository.sendMessage(
+                room = targetRoom,
+                senderName = senderName,
+                senderEmoji = senderEmoji,
+                text = source.text,
+                messageType = source.messageType,
+                mediaBase64 = source.mediaBase64,
+                fileName = source.fileName,
+                mimeType = source.mimeType,
+                mediaDurationSec = source.mediaDurationSec,
+                forwarded = true
+            ).onSuccess {
+                _events.tryEmit("Forwarded to ${resolveChatTitle(targetRoom, currentUserId)}")
+            }.onFailure {
+                _events.tryEmit(it.localizedMessage ?: "Could not forward message")
+            }
+            _isBusy.value = false
         }
     }
 
@@ -464,7 +643,13 @@ class ChatgramViewModel(
         }
     }
 
-    fun postMoment(caption: String, moodTag: String, gradientIndex: Long, onPosted: () -> Unit = {}) {
+    fun postMoment(
+        caption: String,
+        moodTag: String,
+        gradientIndex: Long,
+        photoBase64: String = "",
+        onPosted: () -> Unit = {}
+    ) {
         val account = userAccount.value ?: return
         val emoji = publicProfile.value?.avatarEmoji ?: "✨"
         val contactIds = (chatsState.value as? UiState.Success)?.data
@@ -473,7 +658,7 @@ class ChatgramViewModel(
             ?: emptyList()
         viewModelScope.launch {
             _isBusy.value = true
-            repository.postMoment(account, emoji, caption, moodTag, gradientIndex, contactIds)
+            repository.postMoment(account, emoji, caption, moodTag, gradientIndex, contactIds, photoBase64)
                 .onSuccess {
                     _events.tryEmit("Moment shared!")
                     onPosted()
@@ -504,6 +689,7 @@ class ChatgramViewModel(
         bio: String,
         statusText: String,
         avatarEmoji: String,
+        avatarImageBase64: String,
         accentIndex: Long,
         notificationsEnabled: Boolean
     ) {
@@ -517,6 +703,7 @@ class ChatgramViewModel(
                 bio = bio,
                 statusText = statusText,
                 avatarEmoji = avatarEmoji,
+                avatarImageBase64 = avatarImageBase64,
                 accentIndex = accentIndex,
                 notificationsEnabled = notificationsEnabled
             ).onSuccess {
@@ -525,6 +712,55 @@ class ChatgramViewModel(
                 _events.tryEmit(it.localizedMessage ?: "Could not save profile")
             }
             _isBusy.value = false
+        }
+    }
+
+    fun startCall(room: ChatRoom, callType: String) {
+        val caller = userAccount.value ?: return
+        val calleeId = room.participantIds.firstOrNull { it != currentUserId } ?: return
+        val calleeName = room.participantNames[calleeId] ?: resolveChatTitle(room, currentUserId)
+        viewModelScope.launch {
+            _isBusy.value = true
+            repository.startCallSession(room, caller, calleeId, calleeName, callType)
+                .onFailure { _events.tryEmit(it.localizedMessage ?: "Could not start call") }
+            _isBusy.value = false
+        }
+    }
+
+    fun answerCall(session: CallSession) {
+        viewModelScope.launch {
+            repository.updateCallStatus(session.id, "active")
+                .onFailure { _events.tryEmit(it.localizedMessage ?: "Could not join call") }
+        }
+    }
+
+    fun endCall(session: CallSession, durationSec: Long, isDecline: Boolean = false) {
+        val nextStatus = if (isDecline && session.status == "ringing") "declined" else "ended"
+        val senderName = publicProfile.value?.displayName ?: userAccount.value?.displayName ?: "Member"
+        val senderEmoji = publicProfile.value?.avatarEmoji ?: "💬"
+        viewModelScope.launch {
+            repository.updateCallStatus(session.id, nextStatus)
+            val rooms = (chatsState.value as? UiState.Success)?.data.orEmpty()
+            val room = rooms.firstOrNull { it.id == session.chatId }
+            if (room != null) {
+                val mins = durationSec / 60L
+                val secs = durationSec % 60L
+                val durStr = "%02d:%02d".format(mins, secs)
+                val icon = if (session.callType == "video") "📹" else "📞"
+                val typeLabel = if (session.callType == "video") "Video call" else "Voice call"
+                val summary = when (nextStatus) {
+                    "declined" -> "$icon $typeLabel · Declined"
+                    else -> if (durationSec > 0L) "$icon $typeLabel · $durStr" else "$icon $typeLabel · Ended"
+                }
+                repository.sendMessage(
+                    room = room,
+                    senderName = senderName,
+                    senderEmoji = senderEmoji,
+                    text = summary,
+                    messageType = "call",
+                    mediaDurationSec = durationSec
+                )
+            }
         }
     }
 

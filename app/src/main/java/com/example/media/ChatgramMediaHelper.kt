@@ -1,0 +1,400 @@
+package com.example.media
+
+import android.Manifest
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import android.media.MediaPlayer
+import android.media.MediaRecorder
+import android.net.Uri
+import android.os.Build
+import android.provider.OpenableColumns
+import android.util.Base64
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
+import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
+import com.example.MainActivity
+import com.example.R
+import java.io.ByteArrayOutputStream
+import java.io.File
+import kotlin.math.max
+
+data class PickedFilePayload(
+    val fileName: String,
+    val mimeType: String,
+    val base64: String,
+    val sizeBytes: Int
+)
+
+object ChatgramMediaHelper {
+
+    fun decodeBase64ToImageBitmap(base64: String): ImageBitmap? {
+        if (base64.isBlank()) return null
+        return try {
+            val bytes = Base64.decode(base64, Base64.DEFAULT)
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    fun compressImageUriToBase64(
+        context: Context,
+        uri: Uri,
+        maxDimension: Int = 720,
+        maxBase64Length: Int = 420_000
+    ): Result<String> {
+        return try {
+            val resolver = context.contentResolver
+            val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            resolver.openInputStream(uri)?.use { stream ->
+                BitmapFactory.decodeStream(stream, null, boundsOpts)
+            }
+            val origW = boundsOpts.outWidth.coerceAtLeast(1)
+            val origH = boundsOpts.outHeight.coerceAtLeast(1)
+            var sampleSize = 1
+            while (max(origW, origH) / sampleSize > maxDimension * 2) {
+                sampleSize *= 2
+            }
+
+            val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
+            val rawBitmap = resolver.openInputStream(uri)?.use { stream ->
+                BitmapFactory.decodeStream(stream, null, decodeOpts)
+            } ?: return Result.failure(IllegalStateException("Could not decode selected image."))
+
+            val scale = minOf(
+                1f,
+                maxDimension.toFloat() / max(rawBitmap.width, rawBitmap.height).toFloat()
+            )
+            val scaledBitmap = if (scale < 1f) {
+                val targetW = (rawBitmap.width * scale).toInt().coerceAtLeast(1)
+                val targetH = (rawBitmap.height * scale).toInt().coerceAtLeast(1)
+                Bitmap.createScaledBitmap(rawBitmap, targetW, targetH, true).also {
+                    if (it != rawBitmap) rawBitmap.recycle()
+                }
+            } else {
+                rawBitmap
+            }
+
+            var quality = 78
+            var encoded = ""
+            while (quality >= 35) {
+                val out = ByteArrayOutputStream()
+                scaledBitmap.compress(Bitmap.CompressFormat.JPEG, quality, out)
+                val candidate = Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
+                encoded = candidate
+                if (candidate.length <= maxBase64Length) break
+                quality -= 12
+            }
+            scaledBitmap.recycle()
+
+            if (encoded.isBlank() || encoded.length > 520_000) {
+                Result.failure(IllegalArgumentException("Image is too large even after compression. Choose a smaller photo."))
+            } else {
+                Result.success(encoded)
+            }
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    fun readDocumentUriToBase64(
+        context: Context,
+        uri: Uri,
+        maxRawBytes: Int = 320_000
+    ): Result<PickedFilePayload> {
+        return try {
+            val resolver = context.contentResolver
+            var displayName = "attachment"
+            resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { cursor ->
+                if (cursor.moveToFirst()) {
+                    val idx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                    if (idx >= 0) {
+                        displayName = cursor.getString(idx)?.take(100).orEmpty().ifBlank { "attachment" }
+                    }
+                }
+            }
+            val mimeType = resolver.getType(uri)?.take(75) ?: "application/octet-stream"
+            val bytes = resolver.openInputStream(uri)?.use { it.readBytes() }
+                ?: return Result.failure(IllegalStateException("Could not open selected file."))
+
+            if (bytes.isEmpty()) {
+                return Result.failure(IllegalArgumentException("Selected file is empty."))
+            }
+            if (bytes.size > maxRawBytes) {
+                return Result.failure(IllegalArgumentException("File exceeds 300 KB cloud limit. Choose a smaller document."))
+            }
+            val base64 = Base64.encodeToString(bytes, Base64.NO_WRAP)
+            Result.success(PickedFilePayload(displayName, mimeType, base64, bytes.size))
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    fun openFileFromBase64(
+        context: Context,
+        fileName: String,
+        mimeType: String,
+        base64: String
+    ): Result<Unit> {
+        return try {
+            val bytes = Base64.decode(base64, Base64.DEFAULT)
+            val safeName = fileName.replace(Regex("[^a-zA-Z0-9._-]"), "_").ifBlank { "attachment.bin" }
+            val outDir = File(context.cacheDir, "shared_docs").apply { mkdirs() }
+            val outFile = File(outDir, safeName)
+            outFile.writeBytes(bytes)
+            val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", outFile)
+            val intent = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(uri, mimeType.ifBlank { "*/*" })
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            context.startActivity(Intent.createChooser(intent, "Open $safeName"))
+            Result.success(Unit)
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+}
+
+class VoiceNoteRecorder(private val context: Context) {
+    private var recorder: MediaRecorder? = null
+    private var outputFile: File? = null
+    private var startTimeMs: Long = 0L
+
+    fun startRecording(): Result<Unit> {
+        return try {
+            stopAndDiscard()
+            val file = File(context.cacheDir, "voice_${System.currentTimeMillis()}.m4a")
+            outputFile = file
+            val mediaRecorder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                MediaRecorder(context)
+            } else {
+                @Suppress("DEPRECATION")
+                MediaRecorder()
+            }
+            mediaRecorder.apply {
+                setAudioSource(MediaRecorder.AudioSource.MIC)
+                setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
+                setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
+                setAudioChannels(1)
+                setAudioSamplingRate(16000)
+                setAudioEncodingBitRate(24000)
+                setMaxDuration(45_000)
+                setOutputFile(file.absolutePath)
+                prepare()
+                start()
+            }
+            recorder = mediaRecorder
+            startTimeMs = System.currentTimeMillis()
+            Result.success(Unit)
+        } catch (e: Exception) {
+            stopAndDiscard()
+            Result.failure(e)
+        }
+    }
+
+    fun stopAndEncode(): Result<Pair<String, Long>> {
+        return try {
+            val activeRecorder = recorder
+                ?: return Result.failure(IllegalStateException("Recorder not running"))
+            try {
+                activeRecorder.stop()
+            } catch (_: RuntimeException) {
+                // Handle very short press
+            } finally {
+                activeRecorder.release()
+                recorder = null
+            }
+            val file = outputFile
+                ?: return Result.failure(IllegalStateException("No audio recorded"))
+            val elapsedSec = ((System.currentTimeMillis() - startTimeMs) / 1000L).coerceIn(1L, 60L)
+            val bytes = file.readBytes()
+            file.delete()
+            outputFile = null
+            if (bytes.isEmpty()) {
+                return Result.failure(IllegalArgumentException("Voice note is empty"))
+            }
+            val base64 = Base64.encodeToString(bytes, Base64.NO_WRAP)
+            if (base64.length > 520_000) {
+                return Result.failure(IllegalArgumentException("Voice note too long for cloud sync (max ~45s)."))
+            }
+            Result.success(base64 to elapsedSec)
+        } catch (e: Exception) {
+            stopAndDiscard()
+            Result.failure(e)
+        }
+    }
+
+    fun stopAndDiscard() {
+        try {
+            recorder?.apply {
+                try { stop() } catch (_: Exception) {}
+                release()
+            }
+        } catch (_: Exception) {
+        } finally {
+            recorder = null
+        }
+        outputFile?.delete()
+        outputFile = null
+    }
+}
+
+class VoiceNotePlayer(private val context: Context) {
+    private var player: MediaPlayer? = null
+    private var currentPlayingId: String? = null
+
+    fun togglePlayback(
+        messageId: String,
+        base64: String,
+        onStateChanged: (playingMessageId: String?) -> Unit
+    ) {
+        if (currentPlayingId == messageId) {
+            stop()
+            onStateChanged(null)
+            return
+        }
+        stop()
+        try {
+            val bytes = Base64.decode(base64, Base64.DEFAULT)
+            val tempFile = File(context.cacheDir, "play_$messageId.m4a")
+            tempFile.writeBytes(bytes)
+            val mediaPlayer = MediaPlayer().apply {
+                setDataSource(tempFile.absolutePath)
+                prepare()
+                setOnCompletionListener {
+                    stop()
+                    tempFile.delete()
+                    onStateChanged(null)
+                }
+                start()
+            }
+            player = mediaPlayer
+            currentPlayingId = messageId
+            onStateChanged(messageId)
+        } catch (_: Exception) {
+            stop()
+            onStateChanged(null)
+        }
+    }
+
+    fun stop() {
+        try {
+            player?.apply {
+                if (isPlaying) stop()
+                release()
+            }
+        } catch (_: Exception) {
+        } finally {
+            player = null
+            currentPlayingId = null
+        }
+    }
+}
+
+object ChatgramNotificationHelper {
+    private const val CHANNEL_MESSAGES = "chatgram_messages"
+    private const val CHANNEL_CALLS = "chatgram_calls"
+
+    fun ensureChannels(context: Context) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val nm = context.getSystemService(NotificationManager::class.java) ?: return
+            val msgChannel = NotificationChannel(
+                CHANNEL_MESSAGES,
+                "Chat Messages",
+                NotificationManager.IMPORTANCE_HIGH
+            ).apply {
+                description = "Alerts for new Chatgram messages and admin requests"
+            }
+            val callChannel = NotificationChannel(
+                CHANNEL_CALLS,
+                "Voice & Video Calls",
+                NotificationManager.IMPORTANCE_HIGH
+            ).apply {
+                description = "Incoming Chatgram voice and video calls"
+            }
+            nm.createNotificationChannel(msgChannel)
+            nm.createNotificationChannel(callChannel)
+        }
+    }
+
+    fun canPostNotifications(context: Context): Boolean {
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) == PackageManager.PERMISSION_GRANTED
+        } else {
+            true
+        }
+    }
+
+    fun showMessageNotification(
+        context: Context,
+        notificationId: Int,
+        title: String,
+        body: String
+    ) {
+        if (!canPostNotifications(context)) return
+        ensureChannels(context)
+        val intent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        val pending = PendingIntent.getActivity(
+            context,
+            notificationId,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val builder = NotificationCompat.Builder(context, CHANNEL_MESSAGES)
+            .setSmallIcon(R.mipmap.ic_launcher_round)
+            .setContentTitle(title)
+            .setContentText(body)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setAutoCancel(true)
+            .setContentIntent(pending)
+        try {
+            NotificationManagerCompat.from(context).notify(notificationId, builder.build())
+        } catch (_: SecurityException) {
+        }
+    }
+
+    fun showCallNotification(
+        context: Context,
+        callerName: String,
+        callType: String
+    ) {
+        if (!canPostNotifications(context)) return
+        ensureChannels(context)
+        val intent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        val pending = PendingIntent.getActivity(
+            context,
+            9001,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        val label = if (callType == "video") "Incoming Video Call" else "Incoming Voice Call"
+        val builder = NotificationCompat.Builder(context, CHANNEL_CALLS)
+            .setSmallIcon(R.mipmap.ic_launcher_round)
+            .setContentTitle(label)
+            .setContentText("$callerName is calling on Chatgram")
+            .setPriority(NotificationCompat.PRIORITY_MAX)
+            .setCategory(NotificationCompat.CATEGORY_CALL)
+            .setAutoCancel(true)
+            .setContentIntent(pending)
+        try {
+            NotificationManagerCompat.from(context).notify(9001, builder.build())
+        } catch (_: SecurityException) {
+        }
+    }
+}

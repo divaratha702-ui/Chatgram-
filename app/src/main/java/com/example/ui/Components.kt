@@ -1,6 +1,11 @@
 package com.example.ui
 
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -14,19 +19,25 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AddPhotoAlternate
 import androidx.compose.material.icons.filled.AlternateEmail
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material.icons.filled.GroupAdd
 import androidx.compose.material.icons.filled.Key
+import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material3.Button
@@ -50,6 +61,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -57,6 +69,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -64,12 +78,17 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+import com.example.data.ChatRoom
 import com.example.data.ChatWallpaper
 import com.example.data.MomentPost
 import com.example.data.PublicProfile
+import com.example.media.ChatgramMediaHelper
 import com.example.ui.theme.AccentPalette
 import com.example.ui.theme.OnlineGreen
 import com.google.firebase.Timestamp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -104,9 +123,13 @@ fun ChatgramAvatar(
     accentIndex: Long,
     size: Dp = 48.dp,
     hasRing: Boolean = false,
-    showOnlineDot: Boolean = false
+    showOnlineDot: Boolean = false,
+    imageBase64: String = ""
 ) {
     val pair = AccentPalette[(accentIndex.toInt().coerceAtLeast(0)) % AccentPalette.size]
+    val photoBitmap = remember(imageBase64) {
+        if (imageBase64.isNotBlank()) ChatgramMediaHelper.decodeBase64ToImageBitmap(imageBase64) else null
+    }
     Box(modifier = Modifier.size(size + if (hasRing) 6.dp else 0.dp)) {
         val innerMod = if (hasRing) {
             Modifier
@@ -123,10 +146,19 @@ fun ChatgramAvatar(
                 .background(Brush.linearGradient(listOf(pair.first, pair.second))),
             contentAlignment = Alignment.Center
         ) {
-            Text(
-                text = emoji.ifBlank { "💬" },
-                fontSize = (size.value * 0.44f).sp
-            )
+            if (photoBitmap != null) {
+                Image(
+                    bitmap = photoBitmap,
+                    contentDescription = "Profile photo",
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+            } else {
+                Text(
+                    text = emoji.ifBlank { "💬" },
+                    fontSize = (size.value * 0.44f).sp
+                )
+            }
         }
         if (showOnlineDot) {
             Box(
@@ -363,7 +395,8 @@ fun NewChatBottomSheet(
                                     emoji = profile.avatarEmoji,
                                     accentIndex = profile.accentIndex,
                                     size = 48.dp,
-                                    showOnlineDot = presence.isLiveOnline
+                                    showOnlineDot = presence.isLiveOnline,
+                                    imageBase64 = profile.avatarImageBase64
                                 )
                                 Spacer(modifier = Modifier.width(12.dp))
                                 Column(modifier = Modifier.weight(1f)) {
@@ -483,13 +516,35 @@ fun NewChatBottomSheet(
 fun MomentComposerSheet(
     isBusy: Boolean,
     onDismiss: () -> Unit,
-    onPostMoment: (String, String, Long) -> Unit
+    onPostMoment: (String, String, Long, String) -> Unit
 ) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var caption by remember { mutableStateOf("") }
     val moods = listOf("Building", "Chilling", "Coffee", "Music", "Travel", "Gaming")
     var selectedMood by remember { mutableStateOf(moods.first()) }
     var gradientIndex by remember { mutableLongStateOf(0L) }
+    var photoBase64 by remember { mutableStateOf("") }
+    var photoError by remember { mutableStateOf<String?>(null) }
+
+    val photoPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri: Uri? ->
+        if (uri != null) {
+            scope.launch {
+                val res = withContext(Dispatchers.IO) {
+                    ChatgramMediaHelper.compressImageUriToBase64(context, uri, maxDimension = 720)
+                }
+                res.onSuccess {
+                    photoBase64 = it
+                    photoError = null
+                }.onFailure {
+                    photoError = it.localizedMessage ?: "Could not load photo"
+                }
+            }
+        }
+    }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
@@ -500,7 +555,7 @@ fun MomentComposerSheet(
                 .fillMaxWidth()
                 .navigationBarsPadding()
                 .padding(horizontal = 20.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
+            verticalArrangement = Arrangement.spacedBy(14.dp)
         ) {
             Text(
                 text = "Share a Moment",
@@ -512,13 +567,55 @@ fun MomentComposerSheet(
                 onValueChange = { caption = it.take(280) },
                 label = { Text("What's your vibe right now?") },
                 placeholder = { Text("Late night coding with filter coffee…") },
-                minLines = 3,
-                maxLines = 5,
+                minLines = 2,
+                maxLines = 4,
                 supportingText = { Text("${caption.length}/280") },
                 modifier = Modifier
                     .fillMaxWidth()
                     .testTag("moment_caption_input")
             )
+
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                OutlinedButton(
+                    onClick = {
+                        photoPicker.launch(
+                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                        )
+                    },
+                    modifier = Modifier.height(48.dp)
+                ) {
+                    Icon(Icons.Filled.AddPhotoAlternate, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(if (photoBase64.isBlank()) "Attach Photo" else "Change Photo")
+                }
+                if (photoBase64.isNotBlank()) {
+                    IconButton(onClick = { photoBase64 = "" }) {
+                        Icon(Icons.Filled.Close, contentDescription = "Remove photo")
+                    }
+                }
+            }
+
+            if (!photoError.isNullOrBlank()) {
+                Text(photoError!!, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+            }
+
+            val previewBitmap = remember(photoBase64) {
+                if (photoBase64.isNotBlank()) ChatgramMediaHelper.decodeBase64ToImageBitmap(photoBase64) else null
+            }
+            if (previewBitmap != null) {
+                Image(
+                    bitmap = previewBitmap,
+                    contentDescription = "Selected moment photo",
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(140.dp)
+                        .clip(RoundedCornerShape(16.dp))
+                )
+            }
 
             Text("Mood", style = MaterialTheme.typography.titleSmall)
             FlowRow(
@@ -558,7 +655,7 @@ fun MomentComposerSheet(
             }
 
             Button(
-                onClick = { onPostMoment(caption, selectedMood, gradientIndex) },
+                onClick = { onPostMoment(caption, selectedMood, gradientIndex, photoBase64) },
                 enabled = !isBusy && caption.isNotBlank(),
                 modifier = Modifier
                     .fillMaxWidth()
@@ -581,6 +678,9 @@ fun MomentViewerDialog(
 ) {
     val pair = AccentPalette[(moment.gradientIndex.toInt().coerceAtLeast(0)) % AccentPalette.size]
     val liked = currentUserId in moment.likedBy
+    val photoBitmap = remember(moment.photoBase64) {
+        if (moment.photoBase64.isNotBlank()) ChatgramMediaHelper.decodeBase64ToImageBitmap(moment.photoBase64) else null
+    }
 
     Dialog(onDismissRequest = onDismiss) {
         Surface(
@@ -593,7 +693,7 @@ fun MomentViewerDialog(
                     .background(Brush.linearGradient(listOf(pair.first, pair.second)))
                     .padding(22.dp)
             ) {
-                Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -619,6 +719,18 @@ fun MomentViewerDialog(
                         IconButton(onClick = onDismiss) {
                             Icon(Icons.Filled.Close, contentDescription = "Close", tint = Color.White)
                         }
+                    }
+
+                    if (photoBitmap != null) {
+                        Image(
+                            bitmap = photoBitmap,
+                            contentDescription = "Moment photo",
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(220.dp)
+                                .clip(RoundedCornerShape(18.dp))
+                        )
                     }
 
                     Surface(
@@ -670,6 +782,193 @@ fun MomentViewerDialog(
                     }
                 }
             }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ForwardMessageSheet(
+    currentUserId: String,
+    chats: List<ChatRoom>,
+    onDismiss: () -> Unit,
+    onForwardToChat: (ChatRoom) -> Unit
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 20.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Text("Forward message to…", style = MaterialTheme.typography.headlineSmall)
+            if (chats.isEmpty()) {
+                Text("No conversations available.", style = MaterialTheme.typography.bodyMedium)
+            } else {
+                LazyColumn(
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.heightIn(max = 360.dp)
+                ) {
+                    items(chats, key = { it.id }) { target ->
+                        Surface(
+                            onClick = { onForwardToChat(target) },
+                            shape = RoundedCornerShape(16.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(14.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = if (target.roomType == "group") "👥" else "💬",
+                                    fontSize = 20.sp
+                                )
+                                Spacer(modifier = Modifier.width(12.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = resolveChatTitle(target, currentUserId),
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                    if (target.subtitle.isNotBlank()) {
+                                        Text(
+                                            text = target.subtitle,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+            Spacer(modifier = Modifier.height(8.dp))
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun GroupMembersSheet(
+    room: ChatRoom,
+    currentUserId: String,
+    isBusy: Boolean,
+    onDismiss: () -> Unit,
+    onAddMember: (String) -> Unit,
+    onRemoveMember: (String) -> Unit,
+    onLeaveGroup: () -> Unit
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val isCreator = room.createdBy == currentUserId
+    var newHandle by remember { mutableStateOf("") }
+
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .navigationBarsPadding()
+                .padding(horizontal = 20.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Text(
+                text = "${room.title} · ${room.participantIds.size} members",
+                style = MaterialTheme.typography.headlineSmall
+            )
+
+            if (isCreator) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    OutlinedTextField(
+                        value = newHandle,
+                        onValueChange = {
+                            newHandle = it.lowercase()
+                                .filter { ch -> ch in 'a'..'z' || ch in '0'..'9' || ch == '_' || ch == '@' }
+                                .take(25)
+                        },
+                        label = { Text("Add member by @id") },
+                        leadingIcon = { Icon(Icons.Filled.PersonAdd, contentDescription = null) },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Button(
+                        onClick = {
+                            onAddMember(newHandle)
+                            newHandle = ""
+                        },
+                        enabled = !isBusy && newHandle.removePrefix("@").length >= 3,
+                        modifier = Modifier.height(52.dp)
+                    ) {
+                        Text("Add")
+                    }
+                }
+            }
+
+            LazyColumn(
+                verticalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.heightIn(max = 300.dp)
+            ) {
+                items(room.participantIds, key = { it }) { uid ->
+                    val name = room.participantNames[uid] ?: "Member"
+                    val handle = room.participantHandles[uid].orEmpty()
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = if (uid == room.createdBy) "👑 $name (Admin)" else name,
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                if (handle.isNotBlank()) {
+                                    Text(
+                                        text = "@$handle",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                            }
+                            if (isCreator && uid != currentUserId) {
+                                IconButton(
+                                    onClick = { onRemoveMember(uid) },
+                                    enabled = !isBusy
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.DeleteOutline,
+                                        contentDescription = "Remove member",
+                                        tint = MaterialTheme.colorScheme.error
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            if (!isCreator) {
+                OutlinedButton(
+                    onClick = onLeaveGroup,
+                    enabled = !isBusy,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                ) {
+                    Text("Leave Group", color = MaterialTheme.colorScheme.error)
+                }
+            }
+            Spacer(modifier = Modifier.height(8.dp))
         }
     }
 }

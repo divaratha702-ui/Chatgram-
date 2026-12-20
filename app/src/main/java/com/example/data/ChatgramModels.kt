@@ -27,6 +27,7 @@ data class UserAccount(
     val appLockEnabled: Boolean = false,
     val appLockPinHash: String = "",
     val lockOnBackground: Boolean = true,
+    val blockedUserIds: List<String> = emptyList(),
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
@@ -52,6 +53,8 @@ data class ChatPreference(
     @DocumentId val id: String = "",
     val chatId: String = "",
     val wallpaperId: String = "obsidian",
+    val pinned: Boolean = false,
+    val muted: Boolean = false,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
 
@@ -65,6 +68,7 @@ data class PublicProfile(
     val bio: String = "",
     val statusText: String = "",
     val avatarEmoji: String = "💬",
+    val avatarImageBase64: String = "",
     val accentIndex: Long = 0L,
     val presenceStatus: String = "online",
     @ServerTimestamp val lastActiveAt: Timestamp? = null,
@@ -87,6 +91,10 @@ data class ChatRoom(
     val subtitle: String = "",
     val lastMessageText: String = "",
     val lastMessageSenderName: String = "",
+    val lastMessageSenderId: String = "",
+    val typingMap: Map<String, String> = emptyMap(),
+    val lastReadAtByUser: Map<String, Timestamp> = emptyMap(),
+    val unreadCounts: Map<String, Long> = emptyMap(),
     @ServerTimestamp val lastMessageAt: Timestamp? = null,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
@@ -101,6 +109,12 @@ data class ChatMessage(
     val senderName: String = "",
     val senderEmoji: String = "💬",
     val text: String = "",
+    val messageType: String = "text",
+    val mediaBase64: String = "",
+    val fileName: String = "",
+    val mimeType: String = "",
+    val mediaDurationSec: Long = 0L,
+    val forwarded: Boolean = false,
     val edited: Boolean = false,
     val replyToId: String = "",
     val replyToPreview: String = "",
@@ -122,8 +136,28 @@ data class MomentPost(
     val caption: String = "",
     val moodTag: String = "Chilling",
     val gradientIndex: Long = 0L,
+    val photoBase64: String = "",
     val viewerIds: List<String> = emptyList(),
     val likedBy: List<String> = emptyList(),
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class CallSession(
+    @DocumentId val id: String = "",
+    val chatId: String = "",
+    val callerId: String = "",
+    val callerName: String = "",
+    val callerHandle: String = "",
+    val calleeId: String = "",
+    val calleeName: String = "",
+    val callType: String = "audio",
+    val status: String = "ringing",
+    val participantIds: List<String> = emptyList(),
+    val startedAt: Timestamp? = null,
+    val endedAt: Timestamp? = null,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )

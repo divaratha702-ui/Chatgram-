@@ -1,5 +1,6 @@
 package com.example.ui
 
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -20,9 +21,9 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Favorite
-import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
@@ -34,10 +35,13 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
@@ -46,6 +50,7 @@ import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.data.MomentPost
 import com.example.data.UiState
+import com.example.media.ChatgramMediaHelper
 import com.example.ui.theme.AccentPalette
 
 @Composable
@@ -92,7 +97,7 @@ fun MomentsScreen(
                             style = MaterialTheme.typography.headlineMedium
                         )
                         Text(
-                            text = "Status drops from your Chatgram circle",
+                            text = "Status & photo drops from your circle",
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -199,6 +204,9 @@ private fun MomentFeedCard(
     onDelete: () -> Unit
 ) {
     val pair = AccentPalette[(moment.gradientIndex.toInt().coerceAtLeast(0)) % AccentPalette.size]
+    val photoBitmap = remember(moment.photoBase64) {
+        if (moment.photoBase64.isNotBlank()) ChatgramMediaHelper.decodeBase64ToImageBitmap(moment.photoBase64) else null
+    }
     Surface(
         shape = RoundedCornerShape(24.dp),
         tonalElevation = 2.dp,
@@ -251,6 +259,18 @@ private fun MomentFeedCard(
                             )
                         }
                     }
+                }
+
+                if (photoBitmap != null) {
+                    Image(
+                        bitmap = photoBitmap,
+                        contentDescription = "Moment photo",
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(210.dp)
+                            .clip(RoundedCornerShape(18.dp))
+                    )
                 }
 
                 Text(

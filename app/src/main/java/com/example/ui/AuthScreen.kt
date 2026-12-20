@@ -374,17 +374,38 @@ fun ApprovalGateScreen(
             Text(
                 text = if (isRejected) "Access Not Approved" else "Waiting for Admin Approval",
                 style = MaterialTheme.typography.headlineSmall,
+                fontWeight = FontWeight.Bold,
+                color = Color.White,
                 textAlign = TextAlign.Center
             )
-            Spacer(modifier = Modifier.height(6.dp))
+            if (userAccount.email.isNotBlank()) {
+                Spacer(modifier = Modifier.height(6.dp))
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.22f),
+                    modifier = Modifier.border(
+                        width = 1.dp,
+                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.45f),
+                        shape = RoundedCornerShape(50)
+                    )
+                ) {
+                    Text(
+                        text = "Signed in as ${userAccount.email}",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = Color(0xFFE6DCFF),
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp)
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.height(8.dp))
             Text(
                 text = if (isRejected) {
                     "Your request for @${userAccount.handle} was declined by the Admin."
                 } else {
-                    "Your @${userAccount.handle} request is live in the Admin Console. You'll enter automatically once approved."
+                    "Your @${userAccount.handle} request is live in the Admin Console. Sign in with the Admin account (${com.example.data.ChatgramRepository.ADMIN_EMAIL}) to approve it, or tap Sign Out below to switch accounts."
                 },
                 style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                color = Color(0xFFD8CCFF),
                 textAlign = TextAlign.Center
             )
 
@@ -432,6 +453,12 @@ fun ApprovalGateScreen(
                         value = passcode,
                         onValueChange = { passcode = it.take(32) },
                         label = { Text("Passcode / Password") },
+                        placeholder = { Text("Min 4 characters") },
+                        supportingText = {
+                            if (passcode.length < 4) {
+                                Text("Enter at least 4 characters to update your request")
+                            }
+                        },
                         leadingIcon = { Icon(Icons.Filled.Lock, contentDescription = null) },
                         trailingIcon = {
                             IconButton(onClick = { showPass = !showPass }) {

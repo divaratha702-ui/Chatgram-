@@ -1,5 +1,11 @@
 package com.example.ui
 
+import android.Manifest
+import android.net.Uri
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -23,10 +29,13 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Logout
+import androidx.compose.material.icons.filled.AddPhotoAlternate
 import androidx.compose.material.icons.filled.AlternateEmail
+import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DarkMode
+import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material3.Button
@@ -62,20 +71,28 @@ import androidx.compose.ui.unit.sp
 import androidx.credentials.CredentialManager
 import com.example.R
 import com.example.auth.signOut
+import com.example.data.ChatRoom
 import com.example.data.PublicProfile
 import com.example.data.UserAccount
+import com.example.media.ChatgramMediaHelper
+import com.example.media.ChatgramNotificationHelper
 import com.example.ui.theme.AccentPalette
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ProfileScreen(
     userAccount: UserAccount?,
     publicProfile: PublicProfile?,
+    chats: List<ChatRoom>,
     isBusy: Boolean,
-    onSaveProfile: (String, String, String, String, String, Long, Boolean) -> Unit,
+    onSaveProfile: (String, String, String, String, String, String, Long, Boolean) -> Unit,
     onSaveAppLock: (Boolean, String?, Boolean) -> Unit,
     onLockNow: () -> Unit,
     onToggleDarkTheme: (Boolean) -> Unit,
+    onUnblockUser: (String) -> Unit,
     onNotify: (String) -> Unit
 ) {
     val context = LocalContext.current
@@ -99,6 +116,9 @@ fun ProfileScreen(
     var avatarEmoji by remember(publicProfile?.avatarEmoji) {
         mutableStateOf(publicProfile?.avatarEmoji ?: "💬")
     }
+    var avatarImageBase64 by remember(publicProfile?.avatarImageBase64) {
+        mutableStateOf(publicProfile?.avatarImageBase64 ?: "")
+    }
     var accentIndex by remember(publicProfile?.accentIndex) {
         mutableLongStateOf(publicProfile?.accentIndex ?: 0L)
     }
@@ -113,6 +133,40 @@ fun ProfileScreen(
     }
     var pinInput by remember { mutableStateOf("") }
 
+    val notificationPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        if (granted) {
+            ChatgramNotificationHelper.ensureChannels(context)
+            onNotify("Push notifications enabled")
+        } else {
+            onNotify("Notification permission denied; in-app alerts remain active")
+        }
+    }
+
+    val avatarPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri: Uri? ->
+        if (uri != null) {
+            scope.launch {
+                val res = withContext(Dispatchers.IO) {
+                    ChatgramMediaHelper.compressImageUriToBase64(
+                        context = context,
+                        uri = uri,
+                        maxDimension = 256,
+                        maxBase64Length = 150_000
+                    )
+                }
+                res.onSuccess { b64 ->
+                    avatarImageBase64 = b64
+                    onNotify("Photo selected — tap Save Profile to publish")
+                }.onFailure {
+                    onNotify(it.localizedMessage ?: "Could not load avatar photo")
+                }
+            }
+        }
+    }
+
     LaunchedEffect(userAccount, publicProfile) {
         if (userAccount != null) {
             if (displayName.isBlank()) displayName = userAccount.displayName
@@ -122,11 +176,13 @@ fun ProfileScreen(
             bio = publicProfile.bio
             statusText = publicProfile.statusText
             avatarEmoji = publicProfile.avatarEmoji
+            avatarImageBase64 = publicProfile.avatarImageBase64
             accentIndex = publicProfile.accentIndex
         }
     }
 
     val emojiChoices = listOf("💬", "👑", "🚀", "⚡", "🎨", "🎧", "☕", "🔥")
+    val blockedIds = userAccount?.blockedUserIds.orEmpty()
 
     Box(
         modifier = Modifier.fillMaxSize(),
@@ -145,55 +201,80 @@ fun ProfileScreen(
                 style = MaterialTheme.typography.headlineMedium
             )
 
-            // Hero card
+            // Hero card with Profile Photo
             Surface(
                 shape = RoundedCornerShape(24.dp),
                 color = MaterialTheme.colorScheme.surface,
                 tonalElevation = 2.dp,
                 modifier = Modifier.fillMaxWidth()
             ) {
-                Row(
-                    modifier = Modifier.padding(18.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    ChatgramAvatar(
-                        emoji = avatarEmoji,
-                        accentIndex = accentIndex,
-                        size = 68.dp,
-                        hasRing = true,
-                        showOnlineDot = true
-                    )
-                    Spacer(modifier = Modifier.width(16.dp))
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = displayName.ifBlank { "Chatgrammer" },
-                            style = MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.Bold
+                Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        ChatgramAvatar(
+                            emoji = avatarEmoji,
+                            accentIndex = accentIndex,
+                            size = 68.dp,
+                            hasRing = true,
+                            showOnlineDot = true,
+                            imageBase64 = avatarImageBase64
                         )
-                        Text(
-                            text = "@${handle.ifBlank { "loading" }}",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                        val email = userAccount?.email
-                        if (!email.isNullOrBlank()) {
+                        Spacer(modifier = Modifier.width(16.dp))
+                        Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = email,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                text = displayName.ifBlank { "Chatgrammer" },
+                                style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.Bold
                             )
+                            Text(
+                                text = "@${handle.ifBlank { "loading" }}",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                            val email = userAccount?.email
+                            if (!email.isNullOrBlank()) {
+                                Text(
+                                    text = email,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                        IconButton(
+                            onClick = {
+                                if (handle.isNotBlank()) {
+                                    clipboard.setText(AnnotatedString("@$handle"))
+                                    onNotify("Copied @$handle")
+                                }
+                            },
+                            modifier = Modifier.testTag("copy_handle_button")
+                        ) {
+                            Icon(Icons.Filled.ContentCopy, contentDescription = "Copy handle")
                         }
                     }
-                    IconButton(
-                        onClick = {
-                            if (handle.isNotBlank()) {
-                                clipboard.setText(AnnotatedString("@$handle"))
-                                onNotify("Copied @$handle")
+
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(
+                            onClick = {
+                                avatarPickerLauncher.launch(
+                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                )
+                            },
+                            modifier = Modifier.height(48.dp)
+                        ) {
+                            Icon(Icons.Filled.AddPhotoAlternate, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(if (avatarImageBase64.isBlank()) "Set Profile Photo" else "Change Photo")
+                        }
+                        if (avatarImageBase64.isNotBlank()) {
+                            OutlinedButton(
+                                onClick = { avatarImageBase64 = "" },
+                                modifier = Modifier.height(48.dp)
+                            ) {
+                                Icon(Icons.Filled.DeleteOutline, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("Remove")
                             }
-                        },
-                        modifier = Modifier.testTag("copy_handle_button")
-                    ) {
-                        Icon(Icons.Filled.ContentCopy, contentDescription = "Copy handle")
+                        }
                     }
                 }
             }
@@ -308,16 +389,23 @@ fun ProfileScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
-                            Text("Message Alerts", style = MaterialTheme.typography.titleSmall)
+                            Text("Push & Message Alerts", style = MaterialTheme.typography.titleSmall)
                             Text(
-                                "In-app alerts for incoming chats",
+                                "Notify when new messages or calls arrive",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
                         Switch(
                             checked = notificationsEnabled,
-                            onCheckedChange = { notificationsEnabled = it }
+                            onCheckedChange = { enabled ->
+                                notificationsEnabled = enabled
+                                if (enabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                                    !ChatgramNotificationHelper.canPostNotifications(context)
+                                ) {
+                                    notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                }
+                            }
                         )
                     }
                     Spacer(modifier = Modifier.height(8.dp))
@@ -347,6 +435,7 @@ fun ProfileScreen(
                         bio,
                         statusText,
                         avatarEmoji,
+                        avatarImageBase64,
                         accentIndex,
                         notificationsEnabled
                     )
@@ -361,6 +450,46 @@ fun ProfileScreen(
                 Icon(Icons.Filled.Check, contentDescription = null, modifier = Modifier.size(18.dp))
                 Spacer(modifier = Modifier.width(8.dp))
                 Text("Save Profile")
+            }
+
+            // Blocked Contacts section
+            if (blockedIds.isNotEmpty()) {
+                Surface(
+                    shape = RoundedCornerShape(22.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    tonalElevation = 1.dp,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(Icons.Filled.Block, contentDescription = null, tint = MaterialTheme.colorScheme.error)
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Text("Blocked Contacts (${blockedIds.size})", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                        }
+                        blockedIds.forEach { blockedUid ->
+                            val matchingRoom = chats.firstOrNull { blockedUid in it.participantIds }
+                            val blockedLabel = matchingRoom?.participantNames?.get(blockedUid)
+                                ?: matchingRoom?.participantHandles?.get(blockedUid)?.let { "@$it" }
+                                ?: "User ${blockedUid.take(8)}"
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(blockedLabel, style = MaterialTheme.typography.bodyMedium)
+                                OutlinedButton(
+                                    onClick = { onUnblockUser(blockedUid) },
+                                    modifier = Modifier.height(48.dp)
+                                ) {
+                                    Text("Unblock")
+                                }
+                            }
+                        }
+                    }
+                }
             }
 
             // App Lock card for member convenience

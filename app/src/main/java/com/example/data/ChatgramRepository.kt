@@ -525,6 +525,30 @@ class ChatgramRepository(
         }
     }
 
+    fun observeAllChatPreferences(userId: String): Flow<Map<String, ChatPreference>> = flow {
+        val uid = requireUserId()
+        val path = "users/$userId/chat_prefs"
+        emitAll(
+            db.collection("users").document(userId).collection("chat_prefs")
+                .snapshots()
+                .map { snap ->
+                    snap.toObjects(ChatPreference::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .associateBy { it.chatId.ifBlank { it.id } }
+                }
+                .catch { error ->
+                    val firestoreError = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (firestoreError == null && error is CancellationException) throw error
+                    val exceptionToLog = firestoreError ?: (error as? Exception)
+                    if (exceptionToLog != null && auth.currentUser?.uid == uid) {
+                        handleFirestoreError(exceptionToLog, OperationType.LIST, path)
+                    }
+                    throw error
+                }
+        )
+    }
+
     fun observeChatPreference(userId: String, chatId: String): Flow<ChatPreference?> = flow {
         val uid = requireUserId()
         val path = "users/$userId/chat_prefs/$chatId"
@@ -550,15 +574,26 @@ class ChatgramRepository(
         )
     }
 
-    suspend fun setChatWallpaper(chatId: String, wallpaperId: String): Result<Unit> {
+    suspend fun updateChatPreference(
+        chatId: String,
+        wallpaperId: String? = null,
+        pinned: Boolean? = null,
+        muted: Boolean? = null
+    ): Result<Unit> {
         val uid = auth.currentUser?.uid
             ?: return Result.failure(IllegalStateException("Not signed in"))
         val prefRef = db.collection("users").document(uid).collection("chat_prefs").document(chatId)
         return try {
+            val snap = prefRef.get().await()
+            val current = if (snap.exists()) {
+                snap.toObject(ChatPreference::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+            } else null
             prefRef.set(
                 mapOf(
                     "chatId" to chatId,
-                    "wallpaperId" to wallpaperId.take(40),
+                    "wallpaperId" to (wallpaperId ?: current?.wallpaperId ?: "obsidian").take(40),
+                    "pinned" to (pinned ?: current?.pinned ?: false),
+                    "muted" to (muted ?: current?.muted ?: false),
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             ).await()
@@ -571,6 +606,39 @@ class ChatgramRepository(
         }
     }
 
+    suspend fun setChatWallpaper(chatId: String, wallpaperId: String): Result<Unit> =
+        updateChatPreference(chatId = chatId, wallpaperId = wallpaperId)
+
+    suspend fun setUserBlocked(targetUserId: String, blocked: Boolean): Result<Unit> {
+        val uid = auth.currentUser?.uid
+            ?: return Result.failure(IllegalStateException("Not signed in"))
+        if (targetUserId.isBlank() || targetUserId == uid) {
+            return Result.failure(IllegalArgumentException("Invalid target user"))
+        }
+        val userRef = db.collection("users").document(uid)
+        return try {
+            val snap = userRef.get().await()
+            val currentList = snap.toObject(UserAccount::class.java)?.blockedUserIds.orEmpty()
+            val nextList = if (blocked) {
+                (currentList + targetUserId).distinct().take(100)
+            } else {
+                currentList.filterNot { it == targetUserId }
+            }
+            userRef.update(
+                mapOf(
+                    "blockedUserIds" to nextList,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, userRef.path)
+            Result.failure(e)
+        }
+    }
+
     suspend fun updateProfile(
         currentHandle: String,
         newHandleRaw: String,
@@ -578,6 +646,7 @@ class ChatgramRepository(
         bio: String,
         statusText: String,
         avatarEmoji: String,
+        avatarImageBase64: String,
         accentIndex: Long,
         notificationsEnabled: Boolean
     ): Result<Unit> {
@@ -594,6 +663,7 @@ class ChatgramRepository(
         val cleanBio = bio.trim().take(160)
         val cleanStatus = statusText.trim().take(80)
         val cleanEmoji = avatarEmoji.trim().ifBlank { "💬" }.take(12)
+        val cleanPhoto = avatarImageBase64.take(180_000)
         val clampedAccent = accentIndex.coerceIn(0L, 7L)
 
         return try {
@@ -610,6 +680,7 @@ class ChatgramRepository(
                         bio = cleanBio,
                         statusText = cleanStatus,
                         avatarEmoji = cleanEmoji,
+                        avatarImageBase64 = cleanPhoto,
                         accentIndex = clampedAccent,
                         presenceStatus = "online"
                     )
@@ -647,6 +718,7 @@ class ChatgramRepository(
                             "bio" to cleanBio,
                             "statusText" to cleanStatus,
                             "avatarEmoji" to cleanEmoji,
+                            "avatarImageBase64" to cleanPhoto,
                             "accentIndex" to clampedAccent,
                             "presenceStatus" to "online",
                             "lastActiveAt" to FieldValue.serverTimestamp(),
@@ -662,6 +734,7 @@ class ChatgramRepository(
                             bio = cleanBio,
                             statusText = cleanStatus,
                             avatarEmoji = cleanEmoji,
+                            avatarImageBase64 = cleanPhoto,
                             accentIndex = clampedAccent,
                             presenceStatus = "online"
                         )
@@ -1019,12 +1092,124 @@ class ChatgramRepository(
         )
     }
 
+    suspend fun addGroupMemberByHandle(room: ChatRoom, rawHandle: String): Result<Unit> {
+        val uid = auth.currentUser?.uid
+            ?: return Result.failure(IllegalStateException("Not signed in"))
+        if (room.roomType != "group" || room.createdBy != uid) {
+            return Result.failure(IllegalStateException("Only the group creator can add members."))
+        }
+        val target = lookupHandle(rawHandle).getOrElse { return Result.failure(it) }
+            ?: return Result.failure(IllegalStateException("No Chatgram ID found for @$rawHandle"))
+        if (target.userId in room.participantIds) {
+            return Result.failure(IllegalStateException("@${target.handle} is already in this group."))
+        }
+        val chatRef = db.collection("chats").document(room.id)
+        return try {
+            val nextIds = (room.participantIds + target.userId).distinct().take(50)
+            val nextNames = room.participantNames.toMutableMap().apply {
+                put(target.userId, target.displayName.ifBlank { target.handle }.take(50))
+            }
+            val nextHandles = room.participantHandles.toMutableMap().apply {
+                put(target.userId, target.handle)
+            }
+            chatRef.update(
+                mapOf(
+                    "participantIds" to nextIds,
+                    "participantNames" to nextNames,
+                    "participantHandles" to nextHandles,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, chatRef.path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun removeGroupMember(room: ChatRoom, targetUserId: String): Result<Unit> {
+        val uid = auth.currentUser?.uid
+            ?: return Result.failure(IllegalStateException("Not signed in"))
+        if (room.roomType != "group" || room.createdBy != uid) {
+            return Result.failure(IllegalStateException("Only the group creator can remove members."))
+        }
+        if (targetUserId == uid) {
+            return Result.failure(IllegalArgumentException("Creator cannot remove themselves here."))
+        }
+        val chatRef = db.collection("chats").document(room.id)
+        return try {
+            val nextIds = room.participantIds.filterNot { it == targetUserId }
+            val nextNames = room.participantNames.filterKeys { it != targetUserId }
+            val nextHandles = room.participantHandles.filterKeys { it != targetUserId }
+            chatRef.update(
+                mapOf(
+                    "participantIds" to nextIds,
+                    "participantNames" to nextNames,
+                    "participantHandles" to nextHandles,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, chatRef.path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun setTypingStatus(chatId: String, displayName: String, typing: Boolean) {
+        val uid = auth.currentUser?.uid ?: return
+        if (chatId.isBlank()) return
+        val chatRef = db.collection("chats").document(chatId)
+        try {
+            val value: Any = if (typing) "${displayName.take(30)}|${System.currentTimeMillis()}" else FieldValue.delete()
+            chatRef.update(
+                mapOf(
+                    "typingMap.$uid" to value,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            // Non-critical live typing indicator
+        }
+    }
+
+    suspend fun markChatAsRead(chatId: String) {
+        val uid = auth.currentUser?.uid ?: return
+        if (chatId.isBlank()) return
+        val chatRef = db.collection("chats").document(chatId)
+        try {
+            chatRef.update(
+                mapOf(
+                    "lastReadAtByUser.$uid" to FieldValue.serverTimestamp(),
+                    "unreadCounts.$uid" to 0L,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            // Best-effort read receipt
+        }
+    }
+
     suspend fun sendMessage(
         room: ChatRoom,
         senderName: String,
         senderEmoji: String,
         text: String,
-        replyTo: ChatMessage? = null
+        replyTo: ChatMessage? = null,
+        messageType: String = "text",
+        mediaBase64: String = "",
+        fileName: String = "",
+        mimeType: String = "",
+        mediaDurationSec: Long = 0L,
+        forwarded: Boolean = false
     ): Result<Unit> {
         val uid = auth.currentUser?.uid
             ?: return Result.failure(IllegalStateException("Not signed in"))
@@ -1044,12 +1229,26 @@ class ChatgramRepository(
                 "senderName" to cleanSender,
                 "senderEmoji" to cleanEmoji,
                 "text" to cleanText,
+                "messageType" to messageType.take(16),
+                "forwarded" to forwarded,
                 "edited" to false,
                 "reactions" to emptyMap<String, String>(),
                 "participantIds" to participants,
                 "createdAt" to FieldValue.serverTimestamp(),
                 "updatedAt" to FieldValue.serverTimestamp()
             )
+            if (mediaBase64.isNotBlank()) {
+                payload["mediaBase64"] = mediaBase64.take(550_000)
+            }
+            if (fileName.isNotBlank()) {
+                payload["fileName"] = fileName.take(120)
+            }
+            if (mimeType.isNotBlank()) {
+                payload["mimeType"] = mimeType.take(80)
+            }
+            if (mediaDurationSec > 0L) {
+                payload["mediaDurationSec"] = mediaDurationSec.coerceIn(0L, 86400L)
+            }
             if (replyTo != null && replyTo.id.isNotBlank()) {
                 payload["replyToId"] = replyTo.id.take(128)
                 payload["replyToPreview"] = replyTo.text.take(120)
@@ -1057,11 +1256,31 @@ class ChatgramRepository(
             }
             msgRef.set(payload).await()
 
+            val nextUnread = room.unreadCounts.toMutableMap()
+            participants.forEach { memberId ->
+                if (memberId == uid) {
+                    nextUnread[memberId] = 0L
+                } else {
+                    nextUnread[memberId] = ((nextUnread[memberId] ?: 0L) + 1L).coerceAtMost(999L)
+                }
+            }
+
+            val previewText = when (messageType) {
+                "image" -> if (cleanText == "Photo") "📷 Photo" else "📷 $cleanText"
+                "audio" -> "🎤 Voice note (${mediaDurationSec}s)"
+                "file" -> "📎 ${fileName.ifBlank { cleanText }}"
+                else -> cleanText
+            }.take(300)
+
             db.collection("chats").document(room.id).update(
                 mapOf(
-                    "lastMessageText" to cleanText.take(300),
+                    "lastMessageText" to previewText,
                     "lastMessageSenderName" to cleanSender,
+                    "lastMessageSenderId" to uid,
                     "lastMessageAt" to FieldValue.serverTimestamp(),
+                    "lastReadAtByUser.$uid" to FieldValue.serverTimestamp(),
+                    "unreadCounts" to nextUnread,
+                    "typingMap.$uid" to FieldValue.delete(),
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             ).await()
@@ -1190,7 +1409,8 @@ class ChatgramRepository(
         caption: String,
         moodTag: String,
         gradientIndex: Long,
-        contactIds: List<String>
+        contactIds: List<String>,
+        photoBase64: String = ""
     ): Result<Unit> {
         val uid = auth.currentUser?.uid
             ?: return Result.failure(IllegalStateException("Not signed in"))
@@ -1204,21 +1424,23 @@ class ChatgramRepository(
         val docRef = db.collection("moments").document()
 
         return try {
-            docRef.set(
-                mapOf(
-                    "authorId" to uid,
-                    "authorName" to author.displayName.ifBlank { "Chatgrammer" }.take(50),
-                    "authorHandle" to cleanHandle,
-                    "authorEmoji" to authorEmoji.ifBlank { "✨" }.take(12),
-                    "caption" to cleanCaption,
-                    "moodTag" to cleanMood,
-                    "gradientIndex" to gradientIndex.coerceIn(0L, 7L),
-                    "viewerIds" to viewerIds,
-                    "likedBy" to emptyList<String>(),
-                    "createdAt" to FieldValue.serverTimestamp(),
-                    "updatedAt" to FieldValue.serverTimestamp()
-                )
-            ).await()
+            val payload = mutableMapOf<String, Any>(
+                "authorId" to uid,
+                "authorName" to author.displayName.ifBlank { "Chatgrammer" }.take(50),
+                "authorHandle" to cleanHandle,
+                "authorEmoji" to authorEmoji.ifBlank { "✨" }.take(12),
+                "caption" to cleanCaption,
+                "moodTag" to cleanMood,
+                "gradientIndex" to gradientIndex.coerceIn(0L, 7L),
+                "viewerIds" to viewerIds,
+                "likedBy" to emptyList<String>(),
+                "createdAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            if (photoBase64.isNotBlank()) {
+                payload["photoBase64"] = photoBase64.take(550_000)
+            }
+            docRef.set(payload).await()
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -1269,6 +1491,108 @@ class ChatgramRepository(
         }
     }
 
+    fun observeCalls(userId: String): Flow<List<CallSession>> = flow {
+        val uid = requireUserId()
+        val path = "calls"
+        emitAll(
+            db.collection(path)
+                .whereArrayContains("participantIds", userId)
+                .snapshots()
+                .map { snapshot ->
+                    snapshot.toObjects(CallSession::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                        .sortedByDescending { it.updatedAt ?: it.createdAt ?: Timestamp(0, 0) }
+                }
+                .catch { error ->
+                    val firestoreError = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (firestoreError == null && error is CancellationException) throw error
+                    val exceptionToLog = firestoreError ?: (error as? Exception)
+                    if (exceptionToLog != null && auth.currentUser?.uid == uid) {
+                        handleFirestoreError(exceptionToLog, OperationType.LIST, path)
+                    }
+                    throw error
+                }
+        )
+    }
+
+    suspend fun startCallSession(
+        room: ChatRoom,
+        caller: UserAccount,
+        calleeId: String,
+        calleeName: String,
+        callType: String
+    ): Result<CallSession> {
+        val uid = auth.currentUser?.uid
+            ?: return Result.failure(IllegalStateException("Not signed in"))
+        val docRef = db.collection("calls").document()
+        val safeType = if (callType == "video") "video" else "audio"
+        val cleanCaller = caller.displayName.ifBlank { "Member" }.take(50)
+        val cleanCallee = calleeName.ifBlank { "Friend" }.take(50)
+        val cleanHandle = caller.handle.take(24)
+
+        return try {
+            docRef.set(
+                mapOf(
+                    "chatId" to room.id,
+                    "callerId" to uid,
+                    "callerName" to cleanCaller,
+                    "callerHandle" to cleanHandle,
+                    "calleeId" to calleeId,
+                    "calleeName" to cleanCallee,
+                    "callType" to safeType,
+                    "status" to "ringing",
+                    "participantIds" to listOf(uid, calleeId),
+                    "createdAt" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            val snap = docRef.get().await()
+            val created = snap.toObject(CallSession::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                ?: CallSession(
+                    id = docRef.id,
+                    chatId = room.id,
+                    callerId = uid,
+                    callerName = cleanCaller,
+                    callerHandle = cleanHandle,
+                    calleeId = calleeId,
+                    calleeName = cleanCallee,
+                    callType = safeType,
+                    status = "ringing",
+                    participantIds = listOf(uid, calleeId)
+                )
+            Result.success(created)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, docRef.path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateCallStatus(callId: String, newStatus: String): Result<Unit> {
+        requireUserId()
+        val docRef = db.collection("calls").document(callId)
+        return try {
+            val updates = mutableMapOf<String, Any>(
+                "status" to newStatus,
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            if (newStatus == "active") {
+                updates["startedAt"] = FieldValue.serverTimestamp()
+            } else if (newStatus == "ended" || newStatus == "declined" || newStatus == "missed") {
+                updates["endedAt"] = FieldValue.serverTimestamp()
+            }
+            docRef.update(updates).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, docRef.path)
+            Result.failure(e)
+        }
+    }
+
     private suspend fun isHandleAvailable(handle: String): Boolean {
         return try {
             !db.collection("handles").document(handle).get().await().exists()
@@ -1298,19 +1622,26 @@ class ChatgramRepository(
         bio: String,
         statusText: String,
         avatarEmoji: String,
+        avatarImageBase64: String = "",
         accentIndex: Long,
         presenceStatus: String
-    ): Map<String, Any> = mapOf(
-        "userId" to userId,
-        "handle" to handle,
-        "displayName" to displayName,
-        "bio" to bio,
-        "statusText" to statusText,
-        "avatarEmoji" to avatarEmoji,
-        "accentIndex" to accentIndex,
-        "presenceStatus" to presenceStatus,
-        "lastActiveAt" to FieldValue.serverTimestamp(),
-        "createdAt" to FieldValue.serverTimestamp(),
-        "updatedAt" to FieldValue.serverTimestamp()
-    )
+    ): Map<String, Any> {
+        val map = mutableMapOf<String, Any>(
+            "userId" to userId,
+            "handle" to handle,
+            "displayName" to displayName,
+            "bio" to bio,
+            "statusText" to statusText,
+            "avatarEmoji" to avatarEmoji,
+            "accentIndex" to accentIndex,
+            "presenceStatus" to presenceStatus,
+            "lastActiveAt" to FieldValue.serverTimestamp(),
+            "createdAt" to FieldValue.serverTimestamp(),
+            "updatedAt" to FieldValue.serverTimestamp()
+        )
+        if (avatarImageBase64.isNotBlank()) {
+            map["avatarImageBase64"] = avatarImageBase64
+        }
+        return map
+    }
 }

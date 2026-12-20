@@ -46,6 +46,7 @@ service cloud.firestore {
              data.appLockEnabled is bool &&
              data.appLockPinHash is string && data.appLockPinHash.size() <= 128 &&
              data.lockOnBackground is bool &&
+             (!('blockedUserIds' in data) || (data.blockedUserIds is list && data.blockedUserIds.size() <= 100)) &&
              data.createdAt is timestamp && data.createdAt <= request.time &&
              data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
@@ -65,6 +66,8 @@ service cloud.firestore {
     function isValidChatPreference(data, chatId) {
       return data.chatId == chatId &&
              data.wallpaperId is string && data.wallpaperId.size() >= 1 && data.wallpaperId.size() <= 40 &&
+             (!('pinned' in data) || data.pinned is bool) &&
+             (!('muted' in data) || data.muted is bool) &&
              data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
 
@@ -75,6 +78,7 @@ service cloud.firestore {
              (!('bio' in data) || (data.bio is string && data.bio.size() <= 160)) &&
              (!('statusText' in data) || (data.statusText is string && data.statusText.size() <= 80)) &&
              data.avatarEmoji is string && data.avatarEmoji.size() >= 1 && data.avatarEmoji.size() <= 12 &&
+             (!('avatarImageBase64' in data) || (data.avatarImageBase64 is string && data.avatarImageBase64.size() <= 180000)) &&
              data.accentIndex is int && data.accentIndex >= 0 && data.accentIndex <= 7 &&
              (data.presenceStatus == 'online' || data.presenceStatus == 'offline') &&
              data.lastActiveAt is timestamp && data.lastActiveAt <= request.time &&
@@ -95,6 +99,10 @@ service cloud.firestore {
              (!('subtitle' in data) || (data.subtitle is string && data.subtitle.size() <= 80)) &&
              data.lastMessageText is string && data.lastMessageText.size() <= 300 &&
              data.lastMessageSenderName is string && data.lastMessageSenderName.size() <= 50 &&
+             (!('lastMessageSenderId' in data) || (data.lastMessageSenderId is string && data.lastMessageSenderId.size() <= 128)) &&
+             (!('typingMap' in data) || (data.typingMap is map && data.typingMap.size() <= 50)) &&
+             (!('lastReadAtByUser' in data) || (data.lastReadAtByUser is map && data.lastReadAtByUser.size() <= 50)) &&
+             (!('unreadCounts' in data) || (data.unreadCounts is map && data.unreadCounts.size() <= 50)) &&
              data.lastMessageAt is timestamp && data.lastMessageAt <= request.time &&
              data.createdAt is timestamp && data.createdAt <= request.time &&
              data.updatedAt is timestamp && data.updatedAt <= request.time;
@@ -106,6 +114,12 @@ service cloud.firestore {
              data.senderName is string && data.senderName.size() >= 1 && data.senderName.size() <= 50 &&
              data.senderEmoji is string && data.senderEmoji.size() >= 1 && data.senderEmoji.size() <= 12 &&
              data.text is string && data.text.size() >= 1 && data.text.size() <= 1000 &&
+             (!('messageType' in data) || (data.messageType in ['text', 'image', 'audio', 'file', 'call'])) &&
+             (!('mediaBase64' in data) || (data.mediaBase64 is string && data.mediaBase64.size() <= 550000)) &&
+             (!('fileName' in data) || (data.fileName is string && data.fileName.size() <= 120)) &&
+             (!('mimeType' in data) || (data.mimeType is string && data.mimeType.size() <= 80)) &&
+             (!('mediaDurationSec' in data) || (data.mediaDurationSec is int && data.mediaDurationSec >= 0 && data.mediaDurationSec <= 86400)) &&
+             (!('forwarded' in data) || data.forwarded is bool) &&
              data.edited is bool &&
              (!('replyToId' in data) || (data.replyToId is string && data.replyToId.size() <= 128)) &&
              (!('replyToPreview' in data) || (data.replyToPreview is string && data.replyToPreview.size() <= 120)) &&
@@ -125,6 +139,7 @@ service cloud.firestore {
              data.caption is string && data.caption.size() >= 1 && data.caption.size() <= 280 &&
              data.moodTag is string && data.moodTag.size() >= 1 && data.moodTag.size() <= 30 &&
              data.gradientIndex is int && data.gradientIndex >= 0 && data.gradientIndex <= 7 &&
+             (!('photoBase64' in data) || (data.photoBase64 is string && data.photoBase64.size() <= 550000)) &&
              data.viewerIds is list && data.viewerIds.size() >= 1 && data.viewerIds.size() <= 50 &&
              data.viewerIds[0] is string &&
              data.likedBy is list && data.likedBy.size() <= 50 &&
@@ -133,7 +148,25 @@ service cloud.firestore {
              data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
 
-    // 3. Private User Account & Per-Chat Wallpaper Preferences
+    function isValidCallSession(data) {
+      return data.chatId is string && isValidId(data.chatId) &&
+             data.callerId is string && isValidId(data.callerId) &&
+             data.callerName is string && data.callerName.size() >= 1 && data.callerName.size() <= 50 &&
+             data.callerHandle is string && data.callerHandle.size() <= 24 &&
+             data.calleeId is string && isValidId(data.calleeId) &&
+             data.calleeName is string && data.calleeName.size() >= 1 && data.calleeName.size() <= 50 &&
+             (data.callType == 'audio' || data.callType == 'video') &&
+             (data.status in ['ringing', 'active', 'ended', 'declined', 'missed']) &&
+             data.participantIds is list && data.participantIds.size() == 2 &&
+             data.callerId in data.participantIds &&
+             data.calleeId in data.participantIds &&
+             (!('startedAt' in data) || (data.startedAt is timestamp && data.startedAt <= request.time)) &&
+             (!('endedAt' in data) || (data.endedAt is timestamp && data.endedAt <= request.time)) &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    // 3. Private User Account & Per-Chat Preferences
     match /users/{userId} {
       allow get: if isSignedIn() && isValidId(userId) && (resource == null || request.auth.uid == userId || isAdmin());
       allow list: if isSignedIn() && (request.auth.uid == userId || isAdmin());
@@ -153,7 +186,7 @@ service cloud.firestore {
                        incoming().keys().hasOnly([
                          'userId', 'email', 'displayName', 'handle', 'role', 'approvalStatus',
                          'notificationsEnabled', 'darkThemeEnabled', 'appLockEnabled',
-                         'appLockPinHash', 'lockOnBackground', 'createdAt', 'updatedAt'
+                         'appLockPinHash', 'lockOnBackground', 'blockedUserIds', 'createdAt', 'updatedAt'
                        ]);
 
       allow update: if isSignedIn() &&
@@ -170,7 +203,7 @@ service cloud.firestore {
                            incoming().approvalStatus == existing().approvalStatus &&
                            incoming().diff(existing()).affectedKeys().hasOnly([
                              'displayName', 'handle', 'notificationsEnabled', 'darkThemeEnabled',
-                             'appLockEnabled', 'appLockPinHash', 'lockOnBackground', 'updatedAt'
+                             'appLockEnabled', 'appLockPinHash', 'lockOnBackground', 'blockedUserIds', 'updatedAt'
                            ])
                          ) ||
                          (
@@ -203,7 +236,7 @@ service cloud.firestore {
                                  request.auth.uid == userId &&
                                  isValidChatPreference(incoming(), chatId) &&
                                  incoming().keys().hasAll(['chatId', 'wallpaperId', 'updatedAt']) &&
-                                 incoming().keys().hasOnly(['chatId', 'wallpaperId', 'updatedAt']);
+                                 incoming().keys().hasOnly(['chatId', 'wallpaperId', 'pinned', 'muted', 'updatedAt']);
         allow delete: if isSignedIn() && isValidId(userId) && isValidId(chatId) && request.auth.uid == userId;
       }
     }
@@ -242,7 +275,7 @@ service cloud.firestore {
       allow delete: if isSignedIn() && isValidId(userId) && (request.auth.uid == userId || isAdmin());
     }
 
-    // 5. Public @id Handle Directory & Instagram-style Online/Last-Seen Presence
+    // 5. Public @id Handle Directory & Presence
     match /handles/{handle} {
       allow get: if isSignedIn() && isValidHandle(handle);
       allow list: if false;
@@ -258,7 +291,7 @@ service cloud.firestore {
                        ]) &&
                        incoming().keys().hasOnly([
                          'userId', 'handle', 'displayName', 'bio', 'statusText',
-                         'avatarEmoji', 'accentIndex', 'presenceStatus', 'lastActiveAt',
+                         'avatarEmoji', 'avatarImageBase64', 'accentIndex', 'presenceStatus', 'lastActiveAt',
                          'createdAt', 'updatedAt'
                        ]);
 
@@ -270,7 +303,7 @@ service cloud.firestore {
                        incoming().handle == existing().handle &&
                        incoming().createdAt == existing().createdAt &&
                        incoming().diff(existing()).affectedKeys().hasOnly([
-                         'displayName', 'bio', 'statusText', 'avatarEmoji', 'accentIndex',
+                         'displayName', 'bio', 'statusText', 'avatarEmoji', 'avatarImageBase64', 'accentIndex',
                          'presenceStatus', 'lastActiveAt', 'updatedAt'
                        ]);
 
@@ -300,7 +333,8 @@ service cloud.firestore {
                        incoming().keys().hasOnly([
                          'title', 'roomType', 'createdBy', 'participantIds', 'participantNames',
                          'participantHandles', 'joinableByCode', 'inviteCode', 'subtitle',
-                         'lastMessageText', 'lastMessageSenderName', 'lastMessageAt',
+                         'lastMessageText', 'lastMessageSenderName', 'lastMessageSenderId', 'lastMessageAt',
+                         'typingMap', 'lastReadAtByUser', 'unreadCounts',
                          'createdAt', 'updatedAt'
                        ]);
 
@@ -318,12 +352,18 @@ service cloud.firestore {
                            incoming().participantHandles == existing().participantHandles &&
                            incoming().joinableByCode == existing().joinableByCode &&
                            incoming().title == existing().title &&
-                           incoming().diff(existing()).affectedKeys().hasOnly(['lastMessageText', 'lastMessageSenderName', 'lastMessageAt', 'updatedAt'])
+                           incoming().diff(existing()).affectedKeys().hasOnly([
+                             'lastMessageText', 'lastMessageSenderName', 'lastMessageSenderId', 'lastMessageAt',
+                             'typingMap', 'lastReadAtByUser', 'unreadCounts', 'updatedAt'
+                           ])
                          ) ||
                          (
                            request.auth.uid == existing().createdBy &&
-                           incoming().participantIds == existing().participantIds &&
-                           incoming().diff(existing()).affectedKeys().hasOnly(['title', 'subtitle', 'joinableByCode', 'updatedAt'])
+                           existing().roomType == 'group' &&
+                           incoming().diff(existing()).affectedKeys().hasOnly([
+                             'title', 'subtitle', 'joinableByCode',
+                             'participantIds', 'participantNames', 'participantHandles', 'updatedAt'
+                           ])
                          ) ||
                          (
                            existing().roomType == 'group' &&
@@ -373,6 +413,7 @@ service cloud.firestore {
                          ]) &&
                          incoming().keys().hasOnly([
                            'chatId', 'senderId', 'senderName', 'senderEmoji', 'text', 'edited',
+                           'messageType', 'mediaBase64', 'fileName', 'mimeType', 'mediaDurationSec', 'forwarded',
                            'replyToId', 'replyToPreview', 'replyToSender', 'reactions',
                            'participantIds', 'createdAt', 'updatedAt'
                          ]) &&
@@ -421,7 +462,7 @@ service cloud.firestore {
                        ]) &&
                        incoming().keys().hasOnly([
                          'authorId', 'authorName', 'authorHandle', 'authorEmoji',
-                         'caption', 'moodTag', 'gradientIndex', 'viewerIds',
+                         'caption', 'moodTag', 'gradientIndex', 'photoBase64', 'viewerIds',
                          'likedBy', 'createdAt', 'updatedAt'
                        ]);
 
@@ -442,6 +483,39 @@ service cloud.firestore {
                        );
 
       allow delete: if isSignedIn() && isValidId(momentId) && existing().authorId == request.auth.uid;
+    }
+
+    // 8. Real-Time Audio / Video Call Signaling
+    match /calls/{callId} {
+      allow get: if isSignedIn() && isValidId(callId) && (resource == null || request.auth.uid in existing().participantIds);
+      allow list: if isSignedIn() && request.auth.uid in resource.data.participantIds;
+
+      allow create: if isSignedIn() &&
+                       isValidId(callId) &&
+                       isValidCallSession(incoming()) &&
+                       incoming().callerId == request.auth.uid &&
+                       incoming().status == 'ringing' &&
+                       incoming().keys().hasAll([
+                         'chatId', 'callerId', 'callerName', 'callerHandle', 'calleeId',
+                         'calleeName', 'callType', 'status', 'participantIds', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'chatId', 'callerId', 'callerName', 'callerHandle', 'calleeId',
+                         'calleeName', 'callType', 'status', 'participantIds', 'startedAt', 'endedAt', 'createdAt', 'updatedAt'
+                       ]);
+
+      allow update: if isSignedIn() &&
+                       isValidId(callId) &&
+                       isValidCallSession(incoming()) &&
+                       request.auth.uid in existing().participantIds &&
+                       incoming().chatId == existing().chatId &&
+                       incoming().callerId == existing().callerId &&
+                       incoming().calleeId == existing().calleeId &&
+                       incoming().participantIds == existing().participantIds &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly(['status', 'startedAt', 'endedAt', 'updatedAt']);
+
+      allow delete: if isSignedIn() && isValidId(callId) && request.auth.uid in existing().participantIds;
     }
   }
 }

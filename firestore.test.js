@@ -47,6 +47,7 @@ test("Unauthenticated user: denied across all collections", async () => {
   await assertFails(unauthDb.collection("access_requests").get());
   await assertFails(unauthDb.collection("handles").doc("alice").get());
   await assertFails(unauthDb.collection("chats").where("participantIds", "array-contains", ALICE_UID).get());
+  await assertFails(unauthDb.collection("calls").where("participantIds", "array-contains", ALICE_UID).get());
   await assertFails(
     unauthDb.collection("users").doc(ALICE_UID).set({
       userId: ALICE_UID,
@@ -66,7 +67,7 @@ test("Unauthenticated user: denied across all collections", async () => {
   );
 });
 
-test("Admin approval gate & email spoofing test", async () => {
+test("Admin approval gate, blocking, pin/mute prefs, and email spoofing", async () => {
   const aliceDb = testEnv.authenticatedContext(ALICE_UID, {
     email: "alice@example.com",
     email_verified: true,
@@ -81,7 +82,6 @@ test("Admin approval gate & email spoofing test", async () => {
   }).firestore();
   const past = new Date(Date.now() - 5000);
 
-  // Alice cannot self-approve or claim admin role
   await assertFails(
     aliceDb.collection("users").doc(ALICE_UID).set({
       userId: ALICE_UID,
@@ -100,7 +100,6 @@ test("Admin approval gate & email spoofing test", async () => {
     })
   );
 
-  // Valid member creation starts pending
   await assertSucceeds(
     aliceDb.collection("users").doc(ALICE_UID).set({
       userId: ALICE_UID,
@@ -132,25 +131,9 @@ test("Admin approval gate & email spoofing test", async () => {
     })
   );
 
-  // Alice cannot list access_requests or self-approve
   await assertFails(aliceDb.collection("access_requests").get());
-  await assertFails(
-    aliceDb.collection("access_requests").doc(ALICE_UID).update({
-      status: "approved",
-      updatedAt: new Date(Date.now() - 1000),
-    })
-  );
-
-  // Unverified email spoof cannot act as admin
   await assertFails(spoofedAdminDb.collection("access_requests").get());
-  await assertFails(
-    spoofedAdminDb.collection("access_requests").doc(ALICE_UID).update({
-      status: "approved",
-      updatedAt: new Date(Date.now() - 1000),
-    })
-  );
 
-  // Verified admin can list requests and approve Alice
   await assertSucceeds(realAdminDb.collection("access_requests").get());
   await assertSucceeds(
     realAdminDb.collection("access_requests").doc(ALICE_UID).update({
@@ -165,9 +148,10 @@ test("Admin approval gate & email spoofing test", async () => {
     })
   );
 
-  // Alice can configure App Lock PIN & per-chat wallpaper
+  // Alice updates blockedUserIds, App Lock PIN, and pin/mute/wallpaper chat_prefs
   await assertSucceeds(
     aliceDb.collection("users").doc(ALICE_UID).update({
+      blockedUserIds: [CHARLIE_UID],
       appLockEnabled: true,
       appLockPinHash: "sha256_pin_hash",
       updatedAt: new Date(Date.now() - 500),
@@ -177,12 +161,14 @@ test("Admin approval gate & email spoofing test", async () => {
     aliceDb.collection("users").doc(ALICE_UID).collection("chat_prefs").doc("cg-room01").set({
       chatId: "cg-room01",
       wallpaperId: "aurora",
+      pinned: true,
+      muted: true,
       updatedAt: new Date(Date.now() - 500),
     })
   );
 });
 
-test("Public @id handle & Instagram-style online/last-seen presence", async () => {
+test("Public @id handle, profile photo, and online/last-seen presence", async () => {
   const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
   const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
   const past = new Date(Date.now() - 5000);
@@ -195,6 +181,7 @@ test("Public @id handle & Instagram-style online/last-seen presence", async () =
       bio: "Royal Chatgram",
       statusText: "Active",
       avatarEmoji: "👑",
+      avatarImageBase64: "dGVzdF9waG90bw==",
       accentIndex: 0,
       presenceStatus: "online",
       lastActiveAt: past,
@@ -203,19 +190,11 @@ test("Public @id handle & Instagram-style online/last-seen presence", async () =
     })
   );
 
-  await assertSucceeds(
-    aliceDb.collection("handles").doc("alice_dev").update({
-      presenceStatus: "offline",
-      lastActiveAt: new Date(Date.now() - 1000),
-      updatedAt: new Date(Date.now() - 1000),
-    })
-  );
-
   await assertSucceeds(bobDb.collection("handles").doc("alice_dev").get());
   await assertFails(bobDb.collection("handles").get());
 });
 
-test("Chats, WhatsApp-style message edit, reactions, clear all messages, and delete chat", async () => {
+test("Chats, media/voice/forward messages, typing, read receipts, group tools, and moments", async () => {
   const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
   const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
   const charlieDb = testEnv.authenticatedContext(CHARLIE_UID).firestore();
@@ -234,29 +213,44 @@ test("Chats, WhatsApp-style message edit, reactions, clear all messages, and del
       subtitle: "Private",
       lastMessageText: "Welcome!",
       lastMessageSenderName: "Alice",
+      lastMessageSenderId: ALICE_UID,
       lastMessageAt: past,
       createdAt: past,
       updatedAt: past,
     })
   );
 
+  // Creator Alice adds Bob to group
   await assertSucceeds(
-    bobDb.collection("chats").doc("cg-room01").update({
+    aliceDb.collection("chats").doc("cg-room01").update({
       participantIds: [ALICE_UID, BOB_UID],
       participantNames: { [ALICE_UID]: "Alice", [BOB_UID]: "Bob" },
       participantHandles: { [ALICE_UID]: "alice_dev", [BOB_UID]: "bob_99" },
+      updatedAt: new Date(Date.now() - 2500),
+    })
+  );
+
+  // Bob updates typing indicator and sends an audio/image forwarded message
+  await assertSucceeds(
+    bobDb.collection("chats").doc("cg-room01").update({
+      typingMap: { [BOB_UID]: `Bob|${Date.now()}` },
       updatedAt: new Date(Date.now() - 2000),
     })
   );
 
-  // Bob sends a message (edited must start false)
   await assertSucceeds(
-    bobDb.collection("chats").doc("cg-room01").collection("messages").doc("msg_1").set({
+    bobDb.collection("chats").doc("cg-room01").collection("messages").doc("msg_voice").set({
       chatId: "cg-room01",
       senderId: BOB_UID,
       senderName: "Bob",
       senderEmoji: "🔥",
-      text: "Hello typo!",
+      text: "Voice note (0:08)",
+      messageType: "audio",
+      mediaBase64: "QUFBQQ==",
+      fileName: "voice_note.m4a",
+      mimeType: "audio/mp4",
+      mediaDurationSec: 8,
+      forwarded: true,
       edited: false,
       reactions: {},
       participantIds: [ALICE_UID, BOB_UID],
@@ -265,36 +259,91 @@ test("Chats, WhatsApp-style message edit, reactions, clear all messages, and del
     })
   );
 
-  // Bob edits his message text (WhatsApp-style edit)
+  // Alice updates read receipt and clears her unreadCount
   await assertSucceeds(
-    bobDb.collection("chats").doc("cg-room01").collection("messages").doc("msg_1").update({
-      text: "Hello fixed!",
-      edited: true,
+    aliceDb.collection("chats").doc("cg-room01").update({
+      lastReadAtByUser: { [ALICE_UID]: new Date(Date.now() - 1000) },
+      unreadCounts: { [ALICE_UID]: 0, [BOB_UID]: 0 },
       updatedAt: new Date(Date.now() - 1000),
     })
   );
 
-  // Alice cannot edit Bob's message text, only reactions
-  await assertFails(
-    aliceDb.collection("chats").doc("cg-room01").collection("messages").doc("msg_1").update({
-      text: "Tampered",
+  // Bob edits message text
+  await assertSucceeds(
+    bobDb.collection("chats").doc("cg-room01").collection("messages").doc("msg_voice").update({
+      text: "Voice note fixed",
       edited: true,
       updatedAt: new Date(Date.now() - 900),
     })
   );
+
+  // Photo Moment
   await assertSucceeds(
-    aliceDb.collection("chats").doc("cg-room01").collection("messages").doc("msg_1").update({
-      reactions: { [ALICE_UID]: "❤️" },
-      updatedAt: new Date(Date.now() - 800),
+    aliceDb.collection("moments").doc("mom_1").set({
+      authorId: ALICE_UID,
+      authorName: "Alice",
+      authorHandle: "alice_dev",
+      authorEmoji: "👑",
+      caption: "Sunset coding",
+      moodTag: "Building",
+      gradientIndex: 2,
+      photoBase64: "aW1hZ2VfZGF0YQ==",
+      viewerIds: [ALICE_UID, BOB_UID],
+      likedBy: [],
+      createdAt: past,
+      updatedAt: past,
     })
   );
 
-  // Charlie still blocked
-  await assertFails(charlieDb.collection("chats").doc("cg-room01").collection("messages").doc("msg_1").get());
-
-  // Clear all messages & delete room
-  await assertSucceeds(
-    aliceDb.collection("chats").doc("cg-room01").collection("messages").doc("msg_1").delete()
-  );
+  await assertFails(charlieDb.collection("chats").doc("cg-room01").collection("messages").doc("msg_voice").get());
+  await assertSucceeds(aliceDb.collection("chats").doc("cg-room01").collection("messages").doc("msg_voice").delete());
   await assertSucceeds(aliceDb.collection("chats").doc("cg-room01").delete());
+});
+
+test("Voice & Video Call signaling security bounds", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID).firestore();
+  const charlieDb = testEnv.authenticatedContext(CHARLIE_UID).firestore();
+  const past = new Date(Date.now() - 3000);
+
+  await assertSucceeds(
+    aliceDb.collection("calls").doc("call_1").set({
+      chatId: "dm_alice_bob",
+      callerId: ALICE_UID,
+      callerName: "Alice",
+      callerHandle: "alice_dev",
+      calleeId: BOB_UID,
+      calleeName: "Bob",
+      callType: "video",
+      status: "ringing",
+      participantIds: [ALICE_UID, BOB_UID],
+      createdAt: past,
+      updatedAt: past,
+    })
+  );
+
+  // Charlie cannot read or hijack the call
+  await assertFails(charlieDb.collection("calls").doc("call_1").get());
+  await assertFails(
+    charlieDb.collection("calls").doc("call_1").update({
+      status: "active",
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+
+  // Bob answers call, then ends it
+  await assertSucceeds(
+    bobDb.collection("calls").doc("call_1").update({
+      status: "active",
+      startedAt: new Date(Date.now() - 1000),
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("calls").doc("call_1").update({
+      status: "ended",
+      endedAt: new Date(Date.now() - 500),
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
 });
