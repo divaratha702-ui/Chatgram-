@@ -27,17 +27,20 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.filled.Campaign
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.NotificationsOff
 import androidx.compose.material.icons.filled.PersonSearch
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -71,6 +74,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.R
+import com.example.data.BroadcastAnnouncement
 import com.example.data.ChatPreference
 import com.example.data.ChatRoom
 import com.example.data.MomentPost
@@ -85,6 +89,7 @@ fun ChatsScreen(
     chatsState: UiState<List<ChatRoom>>,
     chatPrefsMap: Map<String, ChatPreference>,
     momentsState: UiState<List<MomentPost>>,
+    announcements: List<BroadcastAnnouncement>,
     searchedProfile: PublicProfile?,
     searchError: String?,
     onLookupId: (String) -> Unit,
@@ -94,8 +99,10 @@ fun ChatsScreen(
     onOpenNewChatSheet: () -> Unit,
     onOpenMomentComposer: () -> Unit,
     onViewMoment: (MomentPost) -> Unit,
+    onOpenAnnouncements: () -> Unit,
     onTogglePin: (String, Boolean) -> Unit,
     onToggleMute: (String, Boolean) -> Unit,
+    onToggleLock: (String, Boolean) -> Unit,
     onDeleteChat: (ChatRoom) -> Unit,
     onDeleteAllChats: () -> Unit,
     onLockNow: () -> Unit
@@ -105,6 +112,7 @@ fun ChatsScreen(
     var headerMenuExpanded by remember { mutableStateOf(false) }
     var confirmDeleteAll by remember { mutableStateOf(false) }
     var roomPendingDelete by remember { mutableStateOf<ChatRoom?>(null) }
+    var dismissedAnnouncementId by remember { mutableStateOf<String?>(null) }
 
     val cleanIdCandidate = searchQuery.trim().removePrefix("@").lowercase()
     val looksLikeHandleSearch = cleanIdCandidate.matches(Regex("^[a-z0-9_]{3,24}$"))
@@ -157,7 +165,23 @@ fun ChatsScreen(
                     }
 
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        if (userAccount?.appLockEnabled == true && userAccount.appLockPinHash.isNotBlank()) {
+                        if (announcements.isNotEmpty()) {
+                            IconButton(
+                                onClick = onOpenAnnouncements,
+                                modifier = Modifier.testTag("announcements_button")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Campaign,
+                                    contentDescription = "Admin announcements",
+                                    tint = if (announcements.firstOrNull()?.priority == "urgent") {
+                                        MaterialTheme.colorScheme.error
+                                    } else {
+                                        MaterialTheme.colorScheme.primary
+                                    }
+                                )
+                            }
+                        }
+                        if (userAccount?.appLockEnabled == true && (userAccount.appLockPinHash.isNotBlank() || userAccount.biometricEnabled)) {
                             IconButton(
                                 onClick = onLockNow,
                                 modifier = Modifier.testTag("header_lock_button")
@@ -202,6 +226,53 @@ fun ChatsScreen(
                                         confirmDeleteAll = true
                                     }
                                 )
+                            }
+                        }
+                    }
+                }
+
+                val latestAnnouncement = announcements.firstOrNull()
+                if (latestAnnouncement != null && dismissedAnnouncementId != latestAnnouncement.id) {
+                    val isUrgent = latestAnnouncement.priority == "urgent"
+                    Surface(
+                        onClick = onOpenAnnouncements,
+                        shape = RoundedCornerShape(16.dp),
+                        color = if (isUrgent) MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.8f)
+                        else MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp)
+                            .padding(bottom = 10.dp)
+                            .testTag("announcement_banner")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(start = 12.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Campaign,
+                                contentDescription = null,
+                                tint = if (isUrgent) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = if (isUrgent) "URGENT · ${latestAnnouncement.title}" else latestAnnouncement.title,
+                                    style = MaterialTheme.typography.labelLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = latestAnnouncement.body,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            IconButton(onClick = { dismissedAnnouncementId = latestAnnouncement.id }) {
+                                Icon(Icons.Filled.Close, contentDescription = "Dismiss announcement", modifier = Modifier.size(18.dp))
                             }
                         }
                     }
@@ -397,7 +468,7 @@ fun ChatsScreen(
                         .padding(horizontal = 16.dp, vertical = 10.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    listOf("All", "Unread", "Pinned", "Direct", "Groups").forEach { filter ->
+                    listOf("All", "Unread", "Pinned", "Locked", "Direct", "Groups").forEach { filter ->
                         FilterChip(
                             selected = activeFilter == filter,
                             onClick = { activeFilter = filter },
@@ -441,6 +512,7 @@ fun ChatsScreen(
                                     val matchesFilter = when (activeFilter) {
                                         "Unread" -> unread > 0L
                                         "Pinned" -> pref?.pinned == true
+                                        "Locked" -> pref?.locked == true
                                         "Direct" -> room.roomType == "direct"
                                         "Groups" -> room.roomType == "group"
                                         else -> true
@@ -448,7 +520,7 @@ fun ChatsScreen(
                                     val resolvedName = resolveChatTitle(room, currentUserId)
                                     val matchesQuery = searchQuery.isBlank() ||
                                         resolvedName.contains(searchQuery, ignoreCase = true) ||
-                                        room.lastMessageText.contains(searchQuery, ignoreCase = true) ||
+                                        (pref?.locked != true && room.lastMessageText.contains(searchQuery, ignoreCase = true)) ||
                                         room.participantHandles.values.any { it.contains(cleanIdCandidate, ignoreCase = true) }
                                     matchesFilter && matchesQuery
                                 }
@@ -507,11 +579,13 @@ fun ChatsScreen(
                                         currentUserId = currentUserId,
                                         isPinned = pref?.pinned == true,
                                         isMuted = pref?.muted == true,
+                                        isLocked = pref?.locked == true,
                                         isBlocked = isBlocked,
                                         unreadCount = room.unreadCounts[currentUserId] ?: 0L,
                                         onClick = { onOpenChat(room.id) },
                                         onTogglePin = { onTogglePin(room.id, !(pref?.pinned ?: false)) },
                                         onToggleMute = { onToggleMute(room.id, !(pref?.muted ?: false)) },
+                                        onToggleLock = { onToggleLock(room.id, !(pref?.locked ?: false)) },
                                         onDeleteRequest = { roomPendingDelete = room }
                                     )
                                 }
@@ -589,11 +663,13 @@ private fun ChatRoomCard(
     currentUserId: String,
     isPinned: Boolean,
     isMuted: Boolean,
+    isLocked: Boolean,
     isBlocked: Boolean,
     unreadCount: Long,
     onClick: () -> Unit,
     onTogglePin: () -> Unit,
     onToggleMute: () -> Unit,
+    onToggleLock: () -> Unit,
     onDeleteRequest: () -> Unit
 ) {
     val displayTitle = resolveChatTitle(room, currentUserId)
@@ -672,6 +748,24 @@ private fun ChatRoomCard(
                                 modifier = Modifier.size(16.dp)
                             )
                         }
+                        if (isLocked) {
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Icon(
+                                imageVector = Icons.Filled.Lock,
+                                contentDescription = "Locked chat",
+                                tint = MaterialTheme.colorScheme.secondary,
+                                modifier = Modifier.size(14.dp)
+                            )
+                        }
+                        if (room.disappearingHours > 0L) {
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Icon(
+                                imageVector = Icons.Filled.Timer,
+                                contentDescription = "Disappearing messages",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(14.dp)
+                            )
+                        }
                         if (isMuted) {
                             Spacer(modifier = Modifier.width(4.dp))
                             Icon(
@@ -709,14 +803,18 @@ private fun ChatRoomCard(
                 ) {
                     Text(
                         text = when {
+                            isLocked -> "🔒 Locked chat — tap to unlock"
                             someoneTyping -> "typing…"
                             room.lastMessageSenderName.isNotBlank() && room.roomType == "group" ->
                                 "${room.lastMessageSenderName}: ${room.lastMessageText}"
                             else -> room.lastMessageText.ifBlank { "No messages yet" }
                         },
                         style = MaterialTheme.typography.bodyMedium,
-                        color = if (someoneTyping) MaterialTheme.colorScheme.primary
-                        else MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = when {
+                            isLocked -> MaterialTheme.colorScheme.secondary
+                            someoneTyping -> MaterialTheme.colorScheme.primary
+                            else -> MaterialTheme.colorScheme.onSurfaceVariant
+                        },
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                         modifier = Modifier.weight(1f)
@@ -802,6 +900,19 @@ private fun ChatRoomCard(
                         onClick = {
                             cardMenuExpanded = false
                             onToggleMute()
+                        }
+                    )
+                    DropdownMenuItem(
+                        text = { Text(if (isLocked) "Unlock Chat" else "Lock Chat") },
+                        leadingIcon = {
+                            Icon(
+                                if (isLocked) Icons.Filled.LockOpen else Icons.Filled.Lock,
+                                contentDescription = null
+                            )
+                        },
+                        onClick = {
+                            cardMenuExpanded = false
+                            onToggleLock()
                         }
                     )
                     DropdownMenuItem(

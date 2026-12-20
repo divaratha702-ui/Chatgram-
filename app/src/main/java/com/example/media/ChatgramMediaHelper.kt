@@ -9,10 +9,13 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.hardware.biometrics.BiometricManager
+import android.hardware.biometrics.BiometricPrompt
 import android.media.MediaPlayer
 import android.media.MediaRecorder
 import android.net.Uri
 import android.os.Build
+import android.os.CancellationSignal
 import android.provider.OpenableColumns
 import android.util.Base64
 import androidx.compose.ui.graphics.ImageBitmap
@@ -395,6 +398,89 @@ object ChatgramNotificationHelper {
         try {
             NotificationManagerCompat.from(context).notify(9001, builder.build())
         } catch (_: SecurityException) {
+        }
+    }
+}
+
+object ChatgramBiometricHelper {
+    fun isAvailable(context: Context): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return false
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            val bm = context.getSystemService(BiometricManager::class.java) ?: return false
+            val res = bm.canAuthenticate(
+                BiometricManager.Authenticators.BIOMETRIC_STRONG or
+                    BiometricManager.Authenticators.BIOMETRIC_WEAK or
+                    BiometricManager.Authenticators.DEVICE_CREDENTIAL
+            )
+            res == BiometricManager.BIOMETRIC_SUCCESS
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            @Suppress("DEPRECATION")
+            val bm = context.getSystemService(BiometricManager::class.java) ?: return false
+            @Suppress("DEPRECATION")
+            bm.canAuthenticate() == BiometricManager.BIOMETRIC_SUCCESS
+        } else {
+            context.packageManager.hasSystemFeature(PackageManager.FEATURE_FINGERPRINT)
+        }
+    }
+
+    fun authenticate(
+        context: Context,
+        title: String,
+        subtitle: String,
+        onSuccess: () -> Unit,
+        onError: (String) -> Unit
+    ) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) {
+            onError("Biometric unlock requires Android 9 or higher. Use your PIN.")
+            return
+        }
+        try {
+            val executor = ContextCompat.getMainExecutor(context)
+            val cancellationSignal = CancellationSignal()
+            val builder = BiometricPrompt.Builder(context)
+                .setTitle(title)
+                .setSubtitle(subtitle)
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                builder.setAllowedAuthenticators(
+                    BiometricManager.Authenticators.BIOMETRIC_STRONG or
+                        BiometricManager.Authenticators.BIOMETRIC_WEAK or
+                        BiometricManager.Authenticators.DEVICE_CREDENTIAL
+                )
+            } else {
+                builder.setNegativeButton("Use PIN", executor) { _, _ ->
+                    onError("Enter your Chatgram PIN instead.")
+                }
+            }
+
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                builder.setConfirmationRequired(false)
+            }
+
+            val prompt = builder.build()
+            prompt.authenticate(
+                cancellationSignal,
+                executor,
+                object : BiometricPrompt.AuthenticationCallback() {
+                    override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult?) {
+                        onSuccess()
+                    }
+
+                    override fun onAuthenticationError(errorCode: Int, errString: CharSequence?) {
+                        if (errorCode != BiometricPrompt.BIOMETRIC_ERROR_CANCELED &&
+                            errorCode != BiometricPrompt.BIOMETRIC_ERROR_USER_CANCELED
+                        ) {
+                            onError(errString?.toString().orEmpty().ifBlank { "Biometric verification unavailable." })
+                        }
+                    }
+
+                    override fun onAuthenticationFailed() {
+                        // System prompt keeps listening until succeeded or canceled
+                    }
+                }
+            )
+        } catch (e: Exception) {
+            onError(e.localizedMessage ?: "Could not start biometric prompt")
         }
     }
 }

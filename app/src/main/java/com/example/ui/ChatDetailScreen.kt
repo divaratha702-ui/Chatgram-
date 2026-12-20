@@ -44,13 +44,18 @@ import androidx.compose.material.icons.filled.DeleteForever
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Group
+import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.NotificationsOff
 import androidx.compose.material.icons.filled.PhotoCamera
+import androidx.compose.material.icons.filled.Poll
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material.icons.filled.Wallpaper
 import androidx.compose.material3.AlertDialog
@@ -133,6 +138,11 @@ fun ChatDetailScreen(
     onMarkRead: (String) -> Unit,
     onTogglePin: (String, Boolean) -> Unit,
     onToggleMute: (String, Boolean) -> Unit,
+    onToggleLock: (String, Boolean) -> Unit,
+    onSetDisappearingTimer: (String, Long) -> Unit,
+    onCreatePoll: (ChatRoom, String, List<String>) -> Unit,
+    onVotePoll: (String, ChatMessage, Long) -> Unit,
+    onToggleStar: (String, ChatMessage) -> Unit,
     onToggleBlock: (String, Boolean) -> Unit,
     onOpenGroupMembers: () -> Unit,
     onStartCall: (ChatRoom, String) -> Unit,
@@ -153,6 +163,9 @@ fun ChatDetailScreen(
     var menuExpanded by remember { mutableStateOf(false) }
     var confirmClearMessages by remember { mutableStateOf(false) }
     var confirmDeleteChat by remember { mutableStateOf(false) }
+    var showPollDialog by remember { mutableStateOf(false) }
+    var showDisappearingDialog by remember { mutableStateOf(false) }
+    var showStarredSheet by remember { mutableStateOf(false) }
 
     var showSearchBar by remember { mutableStateOf(false) }
     var messageSearchQuery by remember { mutableStateOf("") }
@@ -290,7 +303,12 @@ fun ChatDetailScreen(
     }
 
     val title = room?.let { resolveChatTitle(it, currentUserId) } ?: "Chat"
-    val subtitle = when {
+    val timerSuffix = when (room?.disappearingHours) {
+        24L -> " · ⏱ 24h"
+        168L -> " · ⏱ 7d"
+        else -> ""
+    }
+    val baseSubtitle = when {
         room == null -> ""
         activeTypers.isNotEmpty() -> "${activeTypers.first()} is typing…"
         isPeerBlocked -> "Blocked user"
@@ -299,6 +317,11 @@ fun ChatDetailScreen(
             if (room.joinableByCode && room.inviteCode.isNotBlank()) " · Code: ${room.inviteCode}" else ""
         room.participantIds.size == 1 -> "Personal Saved Notes"
         else -> room.subtitle
+    }
+    val subtitle = if (baseSubtitle.isNotBlank() && timerSuffix.isNotBlank() && activeTypers.isEmpty()) {
+        "$baseSubtitle$timerSuffix"
+    } else {
+        baseSubtitle
     }
 
     Scaffold(
@@ -403,6 +426,56 @@ fun ChatDetailScreen(
                                     onClick = {
                                         menuExpanded = false
                                         onToggleMute(room.id, !(chatPref?.muted ?: false))
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text(if (chatPref?.locked == true) "Unlock Chat" else "Lock Chat") },
+                                    leadingIcon = {
+                                        Icon(
+                                            if (chatPref?.locked == true) Icons.Filled.LockOpen else Icons.Filled.Lock,
+                                            contentDescription = null
+                                        )
+                                    },
+                                    onClick = {
+                                        menuExpanded = false
+                                        onToggleLock(room.id, !(chatPref?.locked ?: false))
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = {
+                                        val timerLabel = when (room.disappearingHours) {
+                                            24L -> "Disappearing (24h)"
+                                            168L -> "Disappearing (7d)"
+                                            else -> "Disappearing Messages"
+                                        }
+                                        Text(timerLabel)
+                                    },
+                                    leadingIcon = { Icon(Icons.Filled.Timer, contentDescription = null) },
+                                    onClick = {
+                                        menuExpanded = false
+                                        showDisappearingDialog = true
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Create Poll") },
+                                    leadingIcon = { Icon(Icons.Filled.Poll, contentDescription = null) },
+                                    onClick = {
+                                        menuExpanded = false
+                                        showPollDialog = true
+                                    }
+                                )
+                                val starredCount = allMessages.count { currentUserId in it.starredBy }
+                                DropdownMenuItem(
+                                    text = {
+                                        Text(
+                                            if (starredCount > 0) "Starred Messages ($starredCount)"
+                                            else "Starred Messages"
+                                        )
+                                    },
+                                    leadingIcon = { Icon(Icons.Filled.Star, contentDescription = null) },
+                                    onClick = {
+                                        menuExpanded = false
+                                        showStarredSheet = true
                                     }
                                 )
                                 DropdownMenuItem(
@@ -597,6 +670,7 @@ fun ChatDetailScreen(
 
                                             MessageBubbleItem(
                                                 message = msg,
+                                                currentUserId = currentUserId,
                                                 isMine = isMine,
                                                 isGroup = room?.roomType == "group",
                                                 isReadByPeers = isReadByPeers,
@@ -623,6 +697,13 @@ fun ChatDetailScreen(
                                                 onReact = { emoji ->
                                                     room?.id?.let { onToggleReaction(it, msg, emoji) }
                                                     selectedMessageId = null
+                                                },
+                                                onToggleStar = {
+                                                    room?.id?.let { onToggleStar(it, msg) }
+                                                    selectedMessageId = null
+                                                },
+                                                onVotePoll = { optionIndex ->
+                                                    room?.id?.let { onVotePoll(it, msg, optionIndex) }
                                                 },
                                                 onDelete = {
                                                     room?.id?.let { onDeleteMessage(it, msg.id) }
@@ -855,11 +936,22 @@ fun ChatDetailScreen(
                                         ) {
                                             Icon(Icons.Filled.PhotoCamera, contentDescription = "Send Photo")
                                         }
-                                        IconButton(
-                                            onClick = { filePickerLauncher.launch(arrayOf("*/*")) },
-                                            enabled = room != null
-                                        ) {
-                                            Icon(Icons.Filled.AttachFile, contentDescription = "Attach Document")
+                                        AnimatedVisibility(visible = draft.isBlank()) {
+                                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                                IconButton(
+                                                    onClick = { filePickerLauncher.launch(arrayOf("*/*")) },
+                                                    enabled = room != null
+                                                ) {
+                                                    Icon(Icons.Filled.AttachFile, contentDescription = "Attach Document")
+                                                }
+                                                IconButton(
+                                                    onClick = { showPollDialog = true },
+                                                    enabled = room != null,
+                                                    modifier = Modifier.testTag("composer_poll_button")
+                                                ) {
+                                                    Icon(Icons.Filled.Poll, contentDescription = "Create Poll")
+                                                }
+                                            }
                                         }
 
                                         OutlinedTextField(
@@ -1017,6 +1109,36 @@ fun ChatDetailScreen(
                     Text("Cancel")
                 }
             }
+        )
+    }
+
+    if (showPollDialog && room != null) {
+        PollComposerDialog(
+            onDismiss = { showPollDialog = false },
+            onCreatePoll = { question, options ->
+                showPollDialog = false
+                onCreatePoll(room, question, options)
+            }
+        )
+    }
+
+    if (showDisappearingDialog && room != null) {
+        DisappearingTimerDialog(
+            currentHours = room.disappearingHours,
+            onDismiss = { showDisappearingDialog = false },
+            onSelectHours = { hours ->
+                showDisappearingDialog = false
+                onSetDisappearingTimer(room.id, hours)
+            }
+        )
+    }
+
+    if (showStarredSheet) {
+        StarredMessagesSheet(
+            messages = allMessages,
+            currentUserId = currentUserId,
+            onDismiss = { showStarredSheet = false },
+            onUnstar = { msg -> room?.id?.let { onToggleStar(it, msg) } }
         )
     }
 }

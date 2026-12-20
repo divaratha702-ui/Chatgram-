@@ -27,6 +27,7 @@ data class UserAccount(
     val appLockEnabled: Boolean = false,
     val appLockPinHash: String = "",
     val lockOnBackground: Boolean = true,
+    val biometricEnabled: Boolean = false,
     val blockedUserIds: List<String> = emptyList(),
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
@@ -55,6 +56,7 @@ data class ChatPreference(
     val wallpaperId: String = "obsidian",
     val pinned: Boolean = false,
     val muted: Boolean = false,
+    val locked: Boolean = false,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
 
@@ -95,6 +97,7 @@ data class ChatRoom(
     val typingMap: Map<String, String> = emptyMap(),
     val lastReadAtByUser: Map<String, Timestamp> = emptyMap(),
     val unreadCounts: Map<String, Long> = emptyMap(),
+    val disappearingHours: Long = 0L,
     @ServerTimestamp val lastMessageAt: Timestamp? = null,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
@@ -114,6 +117,10 @@ data class ChatMessage(
     val fileName: String = "",
     val mimeType: String = "",
     val mediaDurationSec: Long = 0L,
+    val pollOptions: List<String> = emptyList(),
+    val pollVotes: Map<String, Long> = emptyMap(),
+    val starredBy: List<String> = emptyList(),
+    val expiresAt: Timestamp? = null,
     val forwarded: Boolean = false,
     val edited: Boolean = false,
     val replyToId: String = "",
@@ -158,6 +165,19 @@ data class CallSession(
     val participantIds: List<String> = emptyList(),
     val startedAt: Timestamp? = null,
     val endedAt: Timestamp? = null,
+    @ServerTimestamp val createdAt: Timestamp? = null,
+    @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class BroadcastAnnouncement(
+    @DocumentId val id: String = "",
+    val authorId: String = "",
+    val authorName: String = "",
+    val title: String = "",
+    val body: String = "",
+    val priority: String = "normal",
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )

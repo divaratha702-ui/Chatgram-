@@ -148,11 +148,12 @@ test("Admin approval gate, blocking, pin/mute prefs, and email spoofing", async 
     })
   );
 
-  // Alice updates blockedUserIds, App Lock PIN, and pin/mute/wallpaper chat_prefs
+  // Alice updates blockedUserIds, App Lock PIN, biometricEnabled, and pin/mute/locked/wallpaper chat_prefs
   await assertSucceeds(
     aliceDb.collection("users").doc(ALICE_UID).update({
       blockedUserIds: [CHARLIE_UID],
       appLockEnabled: true,
+      biometricEnabled: true,
       appLockPinHash: "sha256_pin_hash",
       updatedAt: new Date(Date.now() - 500),
     })
@@ -163,6 +164,7 @@ test("Admin approval gate, blocking, pin/mute prefs, and email spoofing", async 
       wallpaperId: "aurora",
       pinned: true,
       muted: true,
+      locked: true,
       updatedAt: new Date(Date.now() - 500),
     })
   );
@@ -268,12 +270,48 @@ test("Chats, media/voice/forward messages, typing, read receipts, group tools, a
     })
   );
 
+  // Alice sets disappearingHours=24, Bob creates a poll with expiresAt, Alice votes & stars
+  await assertSucceeds(
+    aliceDb.collection("chats").doc("cg-room01").update({
+      disappearingHours: 24,
+      updatedAt: new Date(Date.now() - 950),
+    })
+  );
+
+  await assertSucceeds(
+    bobDb.collection("chats").doc("cg-room01").collection("messages").doc("msg_poll").set({
+      chatId: "cg-room01",
+      senderId: BOB_UID,
+      senderName: "Bob",
+      senderEmoji: "🔥",
+      text: "Weekend meetup time?",
+      messageType: "poll",
+      pollOptions: ["Saturday 5 PM", "Sunday 11 AM"],
+      pollVotes: {},
+      starredBy: [],
+      expiresAt: new Date(Date.now() + 86400000),
+      edited: false,
+      reactions: {},
+      participantIds: [ALICE_UID, BOB_UID],
+      createdAt: new Date(Date.now() - 900),
+      updatedAt: new Date(Date.now() - 900),
+    })
+  );
+
+  await assertSucceeds(
+    aliceDb.collection("chats").doc("cg-room01").collection("messages").doc("msg_poll").update({
+      pollVotes: { [ALICE_UID]: 1 },
+      starredBy: [ALICE_UID],
+      updatedAt: new Date(Date.now() - 800),
+    })
+  );
+
   // Bob edits message text
   await assertSucceeds(
     bobDb.collection("chats").doc("cg-room01").collection("messages").doc("msg_voice").update({
       text: "Voice note fixed",
       edited: true,
-      updatedAt: new Date(Date.now() - 900),
+      updatedAt: new Date(Date.now() - 750),
     })
   );
 
@@ -346,4 +384,43 @@ test("Voice & Video Call signaling security bounds", async () => {
       updatedAt: new Date(Date.now() - 500),
     })
   );
+});
+
+test("Admin Broadcast Announcements: admin-only write, signed-in read", async () => {
+  const realAdminDb = testEnv.authenticatedContext(ADMIN_UID, {
+    email: "divaratha702@gmail.com",
+    email_verified: true,
+  }).firestore();
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID).firestore();
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+  const past = new Date(Date.now() - 2000);
+
+  await assertFails(
+    aliceDb.collection("announcements").doc("ann_1").set({
+      authorId: ALICE_UID,
+      authorName: "Alice",
+      title: "Fake broadcast",
+      body: "Hello",
+      priority: "urgent",
+      createdAt: past,
+      updatedAt: past,
+    })
+  );
+
+  await assertSucceeds(
+    realAdminDb.collection("announcements").doc("ann_1").set({
+      authorId: ADMIN_UID,
+      authorName: "Diva Admin",
+      title: "Maintenance Complete",
+      body: "Voice & Polls are now live for everyone!",
+      priority: "urgent",
+      createdAt: past,
+      updatedAt: past,
+    })
+  );
+
+  await assertSucceeds(aliceDb.collection("announcements").get());
+  await assertFails(unauthDb.collection("announcements").get());
+  await assertFails(aliceDb.collection("announcements").doc("ann_1").delete());
+  await assertSucceeds(realAdminDb.collection("announcements").doc("ann_1").delete());
 });

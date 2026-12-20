@@ -62,6 +62,7 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import com.example.data.BroadcastAnnouncement
 import com.example.data.CallSession
 import com.example.data.ChatMessage
 import com.example.data.ChatPreference
@@ -70,6 +71,7 @@ import com.example.data.MomentPost
 import com.example.data.UiState
 import com.example.media.ChatgramNotificationHelper
 import com.example.ui.AdminConsoleScreen
+import com.example.ui.AnnouncementsSheet
 import com.example.ui.AppLockOverlay
 import com.example.ui.ApprovalGateScreen
 import com.example.ui.AuthScreen
@@ -171,6 +173,7 @@ fun ChatgramMainShell(
     val accessRequestsState by viewModel.accessRequestsState.collectAsStateWithLifecycle()
     val chatsState by viewModel.chatsState.collectAsStateWithLifecycle()
     val momentsState by viewModel.momentsState.collectAsStateWithLifecycle()
+    val announcementsState by viewModel.announcementsState.collectAsStateWithLifecycle()
     val activeCallSession by viewModel.activeCallSession.collectAsStateWithLifecycle()
     val activeChatRoom by viewModel.activeChatRoom.collectAsStateWithLifecycle()
     val activePeerProfile by viewModel.activePeerProfile.collectAsStateWithLifecycle()
@@ -237,7 +240,13 @@ fun ChatgramMainShell(
             }
 
             isAppLocked -> {
-                AppLockOverlay(onVerifyPin = viewModel::unlockWithPin)
+                AppLockOverlay(
+                    biometricEnabled = account.biometricEnabled,
+                    title = "Chatgram Locked",
+                    hasPinSet = account.appLockPinHash.isNotBlank(),
+                    onVerifyPin = viewModel::unlockWithPin,
+                    onBiometricSuccess = viewModel::unlockWithBiometric
+                )
             }
 
             else -> {
@@ -255,6 +264,7 @@ fun ChatgramMainShell(
                     accessRequestsState = accessRequestsState,
                     chatsState = chatsState,
                     momentsState = momentsState,
+                    announcementsState = announcementsState,
                     activeCallSession = activeCallSession,
                     activeChatRoom = activeChatRoom,
                     activePeerProfile = activePeerProfile,
@@ -279,6 +289,7 @@ private fun ChatgramApprovedContent(
     accessRequestsState: com.example.data.UiState<List<com.example.data.AccessRequest>>,
     chatsState: com.example.data.UiState<List<com.example.data.ChatRoom>>,
     momentsState: com.example.data.UiState<List<MomentPost>>,
+    announcementsState: com.example.data.UiState<List<BroadcastAnnouncement>>,
     activeCallSession: CallSession?,
     activeChatRoom: com.example.data.ChatRoom?,
     activePeerProfile: com.example.data.PublicProfile?,
@@ -297,8 +308,21 @@ private fun ChatgramApprovedContent(
     var showMomentComposer by remember { mutableStateOf(false) }
     var showWallpaperSheet by remember { mutableStateOf(false) }
     var showGroupMembersSheet by remember { mutableStateOf(false) }
+    var showAnnouncementsSheet by remember { mutableStateOf(false) }
     var forwardingMessage by remember { mutableStateOf<ChatMessage?>(null) }
     var viewingMoment by remember { mutableStateOf<MomentPost?>(null) }
+    var unlockedLockedChatIds by remember(currentUserId) { mutableStateOf(setOf<String>()) }
+
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner, currentUserId) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_STOP) {
+                unlockedLockedChatIds = emptySet()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
@@ -416,6 +440,28 @@ private fun ChatgramApprovedContent(
                 callerName = call.callerName,
                 callType = call.callType
             )
+        }
+    }
+
+    val seenAnnouncementIds = remember(currentUserId) { mutableSetOf<String>() }
+    var initializedAnnouncementAlerts by remember(currentUserId) { mutableStateOf(false) }
+    LaunchedEffect(announcementsState, account.notificationsEnabled) {
+        val items = (announcementsState as? UiState.Success)?.data ?: return@LaunchedEffect
+        if (!initializedAnnouncementAlerts) {
+            items.forEach { seenAnnouncementIds.add(it.id) }
+            initializedAnnouncementAlerts = true
+            return@LaunchedEffect
+        }
+        items.filter { it.id !in seenAnnouncementIds }.forEach { item ->
+            seenAnnouncementIds.add(item.id)
+            if (account.notificationsEnabled && item.authorId != currentUserId) {
+                ChatgramNotificationHelper.showMessageNotification(
+                    context = context,
+                    notificationId = item.id.hashCode(),
+                    title = if (item.priority == "urgent") "URGENT: ${item.title}" else "Announcement: ${item.title}",
+                    body = item.body
+                )
+            }
         }
     }
 
@@ -555,12 +601,14 @@ private fun ChatgramApprovedContent(
                     modifier = Modifier.weight(1f)
                 ) {
                     composable(ROUTE_CHATS) {
+                        val announcementsList = (announcementsState as? UiState.Success)?.data.orEmpty()
                         ChatsScreen(
                             currentUserId = currentUserId,
                             userAccount = account,
                             chatsState = chatsState,
                             chatPrefsMap = chatPrefsMap,
                             momentsState = momentsState,
+                            announcements = announcementsList,
                             searchedProfile = searchedProfile,
                             searchError = searchError,
                             onLookupId = viewModel::lookupInstagramId,
@@ -575,8 +623,13 @@ private fun ChatgramApprovedContent(
                             },
                             onOpenMomentComposer = { showMomentComposer = true },
                             onViewMoment = { viewingMoment = it },
+                            onOpenAnnouncements = { showAnnouncementsSheet = true },
                             onTogglePin = viewModel::setChatPinned,
                             onToggleMute = viewModel::setChatMuted,
+                            onToggleLock = { cid, locked ->
+                                viewModel.setChatLocked(cid, locked)
+                                if (!locked) unlockedLockedChatIds = unlockedLockedChatIds - cid
+                            },
                             onDeleteChat = { room -> viewModel.deleteSingleChat(room) {} },
                             onDeleteAllChats = viewModel::deleteAllChats,
                             onLockNow = viewModel::lockAppNow
@@ -598,8 +651,12 @@ private fun ChatgramApprovedContent(
                             AdminConsoleScreen(
                                 userAccount = account,
                                 requestsState = accessRequestsState,
+                                announcementsState = announcementsState,
                                 isBusy = isBusy,
                                 onReviewRequest = viewModel::reviewAccessRequest,
+                                onDeleteRequest = viewModel::deleteAccessRequest,
+                                onPublishAnnouncement = viewModel::publishAnnouncement,
+                                onDeleteAnnouncement = viewModel::deleteAnnouncement,
                                 onSaveAppLock = viewModel::updateAppLock,
                                 onLockNow = viewModel::lockAppNow,
                                 onToggleDarkTheme = viewModel::toggleDarkTheme
@@ -631,49 +688,83 @@ private fun ChatgramApprovedContent(
                         LaunchedEffect(chatId) {
                             viewModel.selectChat(chatId)
                         }
-                        val roomPref = activeChatRoom?.id?.let { chatPrefsMap[it] }
+                        val roomPref = chatPrefsMap[chatId]
+                        val isChatLocked = roomPref?.locked == true && chatId !in unlockedLockedChatIds
                         val peerId = if (activeChatRoom?.roomType == "direct" && activeChatRoom.participantIds.size == 2) {
                             activeChatRoom.participantIds.firstOrNull { it != currentUserId }
                         } else null
                         val isPeerBlocked = peerId != null && peerId in account.blockedUserIds
 
-                        ChatDetailScreen(
-                            currentUserId = currentUserId,
-                            room = activeChatRoom,
-                            peerProfile = activePeerProfile,
-                            chatPref = roomPref,
-                            wallpaper = activeChatWallpaper,
-                            isPeerBlocked = isPeerBlocked,
-                            messagesState = activeMessagesState,
-                            onBack = {
-                                viewModel.selectChat(null)
-                                navController.popBackStack()
-                            },
-                            onSendMessage = { room, text, replyTo ->
-                                viewModel.sendMessage(room, text, replyTo)
-                            },
-                            onSendMediaMessage = viewModel::sendMediaMessage,
-                            onEditMessage = viewModel::editMessage,
-                            onToggleReaction = viewModel::toggleReaction,
-                            onDeleteMessage = viewModel::deleteMessage,
-                            onForwardRequest = { forwardingMessage = it },
-                            onClearMessages = viewModel::clearChatMessages,
-                            onDeleteChat = { room ->
-                                viewModel.deleteSingleChat(room) {
+                        if (isChatLocked) {
+                            AppLockOverlay(
+                                biometricEnabled = account.biometricEnabled,
+                                title = "Chat Locked",
+                                subtitle = activeChatRoom?.let { "Unlock ${resolveChatTitle(it, currentUserId)}" } ?: "Unlock private chat",
+                                hasPinSet = account.appLockPinHash.isNotBlank(),
+                                onVerifyPin = { pin ->
+                                    val matches = ChatgramRepository.sha256(pin.trim()) == account.appLockPinHash
+                                    if (matches) {
+                                        unlockedLockedChatIds = unlockedLockedChatIds + chatId
+                                    }
+                                    matches
+                                },
+                                onBiometricSuccess = {
+                                    unlockedLockedChatIds = unlockedLockedChatIds + chatId
+                                },
+                                onCancel = {
                                     viewModel.selectChat(null)
                                     navController.popBackStack()
                                 }
-                            },
-                            onTypingChanged = viewModel::onTypingChanged,
-                            onMarkRead = viewModel::markChatAsRead,
-                            onTogglePin = viewModel::setChatPinned,
-                            onToggleMute = viewModel::setChatMuted,
-                            onToggleBlock = viewModel::setUserBlocked,
-                            onOpenGroupMembers = { showGroupMembersSheet = true },
-                            onStartCall = viewModel::startCall,
-                            onOpenWallpaperPicker = { showWallpaperSheet = true },
-                            onNotify = { msg -> scope.launch { snackbarHostState.showSnackbar(msg) } }
-                        )
+                            )
+                        } else {
+                            ChatDetailScreen(
+                                currentUserId = currentUserId,
+                                room = activeChatRoom,
+                                peerProfile = activePeerProfile,
+                                chatPref = roomPref,
+                                wallpaper = activeChatWallpaper,
+                                isPeerBlocked = isPeerBlocked,
+                                messagesState = activeMessagesState,
+                                onBack = {
+                                    viewModel.selectChat(null)
+                                    navController.popBackStack()
+                                },
+                                onSendMessage = { room, text, replyTo ->
+                                    viewModel.sendMessage(room, text, replyTo)
+                                },
+                                onSendMediaMessage = viewModel::sendMediaMessage,
+                                onEditMessage = viewModel::editMessage,
+                                onToggleReaction = viewModel::toggleReaction,
+                                onDeleteMessage = viewModel::deleteMessage,
+                                onForwardRequest = { forwardingMessage = it },
+                                onClearMessages = viewModel::clearChatMessages,
+                                onDeleteChat = { room ->
+                                    viewModel.deleteSingleChat(room) {
+                                        viewModel.selectChat(null)
+                                        navController.popBackStack()
+                                    }
+                                },
+                                onTypingChanged = viewModel::onTypingChanged,
+                                onMarkRead = viewModel::markChatAsRead,
+                                onTogglePin = viewModel::setChatPinned,
+                                onToggleMute = viewModel::setChatMuted,
+                                onToggleLock = { cid, locked ->
+                                    viewModel.setChatLocked(cid, locked)
+                                    if (locked) {
+                                        unlockedLockedChatIds = unlockedLockedChatIds + cid
+                                    }
+                                },
+                                onSetDisappearingTimer = viewModel::setDisappearingTimer,
+                                onCreatePoll = viewModel::createPoll,
+                                onVotePoll = viewModel::votePoll,
+                                onToggleStar = viewModel::toggleStarMessage,
+                                onToggleBlock = viewModel::setUserBlocked,
+                                onOpenGroupMembers = { showGroupMembersSheet = true },
+                                onStartCall = viewModel::startCall,
+                                onOpenWallpaperPicker = { showWallpaperSheet = true },
+                                onNotify = { msg -> scope.launch { snackbarHostState.showSnackbar(msg) } }
+                            )
+                        }
                     }
                 }
             }
@@ -781,6 +872,16 @@ private fun ChatgramApprovedContent(
                 viewModel.toggleMomentLike(moment)
                 viewingMoment = null
             }
+        )
+    }
+
+    if (showAnnouncementsSheet) {
+        val announcementsList = (announcementsState as? UiState.Success)?.data.orEmpty()
+        AnnouncementsSheet(
+            announcements = announcementsList,
+            isAdmin = isAdmin,
+            onDismiss = { showAnnouncementsSheet = false },
+            onDelete = viewModel::deleteAnnouncement
         )
     }
 

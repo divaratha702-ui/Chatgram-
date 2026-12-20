@@ -4,6 +4,7 @@ import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.AccessRequest
+import com.example.data.BroadcastAnnouncement
 import com.example.data.CallSession
 import com.example.data.ChatMessage
 import com.example.data.ChatPreference
@@ -178,6 +179,25 @@ class ChatgramViewModel(
             initialValue = null
         )
 
+    val announcementsState: StateFlow<UiState<List<BroadcastAnnouncement>>> = userAccount
+        .flatMapLatest { account ->
+            if (account?.approvalStatus == "approved" || account?.role == "admin") {
+                repository.observeAnnouncements()
+                    .map<List<BroadcastAnnouncement>, UiState<List<BroadcastAnnouncement>>> { UiState.Success(it) }
+                    .catch { error ->
+                        val root = unwrapFirestoreOrRethrow(error, "observeAnnouncements")
+                        emit(UiState.Error(root.message ?: "Failed to load announcements"))
+                    }
+            } else {
+                flowOf(UiState.Success(emptyList()))
+            }
+        }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+            initialValue = UiState.Loading
+        )
+
     val activeChatRoom: StateFlow<ChatRoom?> = _selectedChatId
         .flatMapLatest { chatId ->
             if (chatId.isNullOrBlank()) flowOf(null)
@@ -256,7 +276,7 @@ class ChatgramViewModel(
         viewModelScope.launch {
             repository.ensureUserProvisioned()
                 .onSuccess { account ->
-                    if (!hasInitializedLockCheck && account.appLockEnabled && account.appLockPinHash.isNotBlank()) {
+                    if (!hasInitializedLockCheck && account.appLockEnabled && (account.appLockPinHash.isNotBlank() || account.biometricEnabled)) {
                         _isAppLocked.value = true
                     }
                     hasInitializedLockCheck = true
@@ -279,18 +299,22 @@ class ChatgramViewModel(
                 repository.updatePresence(handle, online = isForeground)
             }
         }
-        if (!isForeground && account != null && account.appLockEnabled && account.lockOnBackground && account.appLockPinHash.isNotBlank()) {
+        if (!isForeground && account != null && account.appLockEnabled && account.lockOnBackground && (account.appLockPinHash.isNotBlank() || account.biometricEnabled)) {
             _isAppLocked.value = true
         }
     }
 
     fun lockAppNow() {
         val account = userAccount.value ?: return
-        if (account.appLockEnabled && account.appLockPinHash.isNotBlank()) {
+        if (account.appLockEnabled && (account.appLockPinHash.isNotBlank() || account.biometricEnabled)) {
             _isAppLocked.value = true
         } else {
-            _events.tryEmit("Set a PIN and enable App Lock first")
+            _events.tryEmit("Set a PIN or enable Biometric App Lock first")
         }
+    }
+
+    fun unlockWithBiometric() {
+        _isAppLocked.value = false
     }
 
     fun unlockWithPin(pin: String): Boolean {
@@ -322,18 +346,47 @@ class ChatgramViewModel(
             _isBusy.value = true
             repository.reviewAccessRequest(targetUserId, approve)
                 .onSuccess {
-                    _events.tryEmit(if (approve) "User approved!" else "User rejected")
+                    _events.tryEmit(if (approve) "User approved!" else "User access suspended")
                 }
                 .onFailure { _events.tryEmit(it.localizedMessage ?: "Action failed") }
             _isBusy.value = false
         }
     }
 
-    fun updateAppLock(enabled: Boolean, newPin: String?, lockOnBackground: Boolean) {
+    fun deleteAccessRequest(targetUserId: String) {
         viewModelScope.launch {
             _isBusy.value = true
-            repository.updateAppLockSettings(enabled, newPin, lockOnBackground)
-                .onSuccess { _events.tryEmit(if (enabled) "App Lock enabled" else "App Lock disabled") }
+            repository.deleteAccessRequest(targetUserId)
+                .onSuccess { _events.tryEmit("User record removed") }
+                .onFailure { _events.tryEmit(it.localizedMessage ?: "Delete failed") }
+            _isBusy.value = false
+        }
+    }
+
+    fun publishAnnouncement(title: String, body: String, urgent: Boolean) {
+        val account = userAccount.value ?: return
+        viewModelScope.launch {
+            _isBusy.value = true
+            repository.publishAnnouncement(account, title, body, urgent)
+                .onSuccess { _events.tryEmit("Broadcast announcement sent to all users!") }
+                .onFailure { _events.tryEmit(it.localizedMessage ?: "Could not publish announcement") }
+            _isBusy.value = false
+        }
+    }
+
+    fun deleteAnnouncement(announcementId: String) {
+        viewModelScope.launch {
+            repository.deleteAnnouncement(announcementId)
+                .onSuccess { _events.tryEmit("Announcement deleted") }
+                .onFailure { _events.tryEmit(it.localizedMessage ?: "Could not delete announcement") }
+        }
+    }
+
+    fun updateAppLock(enabled: Boolean, newPin: String?, lockOnBackground: Boolean, biometricEnabled: Boolean) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            repository.updateAppLockSettings(enabled, newPin, lockOnBackground, biometricEnabled)
+                .onSuccess { _events.tryEmit(if (enabled) "App Lock saved" else "App Lock disabled") }
                 .onFailure { _events.tryEmit(it.localizedMessage ?: "Could not save App Lock") }
             _isBusy.value = false
         }
@@ -370,6 +423,29 @@ class ChatgramViewModel(
             repository.updateChatPreference(chatId = chatId, muted = muted)
                 .onSuccess { _events.tryEmit(if (muted) "Notifications muted" else "Notifications unmuted") }
                 .onFailure { _events.tryEmit(it.localizedMessage ?: "Could not update mute") }
+        }
+    }
+
+    fun setChatLocked(chatId: String, locked: Boolean) {
+        viewModelScope.launch {
+            repository.updateChatPreference(chatId = chatId, locked = locked)
+                .onSuccess { _events.tryEmit(if (locked) "Chat locked with PIN / Biometric" else "Chat lock removed") }
+                .onFailure { _events.tryEmit(it.localizedMessage ?: "Could not update chat lock") }
+        }
+    }
+
+    fun setDisappearingTimer(chatId: String, hours: Long) {
+        viewModelScope.launch {
+            repository.setDisappearingTimer(chatId, hours)
+                .onSuccess {
+                    val label = when (hours) {
+                        24L -> "Disappearing messages: 24 hours"
+                        168L -> "Disappearing messages: 7 days"
+                        else -> "Disappearing messages turned off"
+                    }
+                    _events.tryEmit(label)
+                }
+                .onFailure { _events.tryEmit(it.localizedMessage ?: "Could not update timer") }
         }
     }
 
@@ -618,6 +694,35 @@ class ChatgramViewModel(
                 _events.tryEmit(it.localizedMessage ?: "Could not forward message")
             }
             _isBusy.value = false
+        }
+    }
+
+    fun createPoll(room: ChatRoom, question: String, options: List<String>) {
+        val senderName = publicProfile.value?.displayName ?: userAccount.value?.displayName ?: "Member"
+        val senderEmoji = publicProfile.value?.avatarEmoji ?: "📊"
+        viewModelScope.launch {
+            repository.sendMessage(
+                room = room,
+                senderName = senderName,
+                senderEmoji = senderEmoji,
+                text = question,
+                messageType = "poll",
+                pollOptions = options
+            ).onFailure { _events.tryEmit(it.localizedMessage ?: "Could not create poll") }
+        }
+    }
+
+    fun votePoll(chatId: String, message: ChatMessage, optionIndex: Long) {
+        viewModelScope.launch {
+            repository.votePoll(chatId, message, optionIndex)
+                .onFailure { _events.tryEmit(it.localizedMessage ?: "Could not record vote") }
+        }
+    }
+
+    fun toggleStarMessage(chatId: String, message: ChatMessage) {
+        viewModelScope.launch {
+            repository.toggleStarMessage(chatId, message)
+                .onFailure { _events.tryEmit(it.localizedMessage ?: "Could not update star") }
         }
     }
 

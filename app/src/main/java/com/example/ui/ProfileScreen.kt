@@ -36,6 +36,7 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.Fingerprint
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material3.Button
@@ -74,6 +75,7 @@ import com.example.auth.signOut
 import com.example.data.ChatRoom
 import com.example.data.PublicProfile
 import com.example.data.UserAccount
+import com.example.media.ChatgramBiometricHelper
 import com.example.media.ChatgramMediaHelper
 import com.example.media.ChatgramNotificationHelper
 import com.example.ui.theme.AccentPalette
@@ -89,7 +91,7 @@ fun ProfileScreen(
     chats: List<ChatRoom>,
     isBusy: Boolean,
     onSaveProfile: (String, String, String, String, String, String, Long, Boolean) -> Unit,
-    onSaveAppLock: (Boolean, String?, Boolean) -> Unit,
+    onSaveAppLock: (Boolean, String?, Boolean, Boolean) -> Unit,
     onLockNow: () -> Unit,
     onToggleDarkTheme: (Boolean) -> Unit,
     onUnblockUser: (String) -> Unit,
@@ -98,6 +100,7 @@ fun ProfileScreen(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val credentialManager = remember(context) { CredentialManager.create(context) }
+    val biometricAvailable = remember(context) { ChatgramBiometricHelper.isAvailable(context) }
     @Suppress("DEPRECATION")
     val clipboard = LocalClipboardManager.current
 
@@ -130,6 +133,9 @@ fun ProfileScreen(
     }
     var lockOnBg by remember(userAccount?.lockOnBackground) {
         mutableStateOf(userAccount?.lockOnBackground ?: true)
+    }
+    var biometricEnabled by remember(userAccount?.biometricEnabled) {
+        mutableStateOf(userAccount?.biometricEnabled ?: false)
     }
     var pinInput by remember { mutableStateOf("") }
 
@@ -506,7 +512,7 @@ fun ProfileScreen(
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Icon(Icons.Filled.Shield, contentDescription = null, tint = MaterialTheme.colorScheme.secondary)
                         Spacer(modifier = Modifier.width(8.dp))
-                        Text("App Lock PIN", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                        Text("App Lock & Biometrics", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                     }
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -515,6 +521,30 @@ fun ProfileScreen(
                     ) {
                         Text("Enable App Lock", style = MaterialTheme.typography.titleSmall)
                         Switch(checked = appLockEnabled, onCheckedChange = { appLockEnabled = it })
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Filled.Fingerprint, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Fingerprint / Face Unlock", style = MaterialTheme.typography.titleSmall)
+                            }
+                            Text(
+                                text = if (biometricAvailable) "Unlock app and locked chats with biometrics"
+                                else "Set a screen lock / fingerprint on device to enable",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Switch(
+                            checked = biometricEnabled,
+                            onCheckedChange = { biometricEnabled = it },
+                            enabled = biometricAvailable
+                        )
                     }
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -540,10 +570,10 @@ fun ProfileScreen(
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
                         Button(
                             onClick = {
-                                onSaveAppLock(appLockEnabled, pinInput.ifBlank { null }, lockOnBg)
+                                onSaveAppLock(appLockEnabled, pinInput.ifBlank { null }, lockOnBg, biometricEnabled)
                                 pinInput = ""
                             },
-                            enabled = !isBusy && (!appLockEnabled || pinInput.length >= 4 || !userAccount?.appLockPinHash.isNullOrBlank()),
+                            enabled = !isBusy && (!appLockEnabled || biometricEnabled || pinInput.length >= 4 || !userAccount?.appLockPinHash.isNullOrBlank()),
                             modifier = Modifier
                                 .weight(1f)
                                 .height(48.dp)

@@ -46,6 +46,7 @@ service cloud.firestore {
              data.appLockEnabled is bool &&
              data.appLockPinHash is string && data.appLockPinHash.size() <= 128 &&
              data.lockOnBackground is bool &&
+             (!('biometricEnabled' in data) || data.biometricEnabled is bool) &&
              (!('blockedUserIds' in data) || (data.blockedUserIds is list && data.blockedUserIds.size() <= 100)) &&
              data.createdAt is timestamp && data.createdAt <= request.time &&
              data.updatedAt is timestamp && data.updatedAt <= request.time;
@@ -68,6 +69,7 @@ service cloud.firestore {
              data.wallpaperId is string && data.wallpaperId.size() >= 1 && data.wallpaperId.size() <= 40 &&
              (!('pinned' in data) || data.pinned is bool) &&
              (!('muted' in data) || data.muted is bool) &&
+             (!('locked' in data) || data.locked is bool) &&
              data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
 
@@ -103,6 +105,7 @@ service cloud.firestore {
              (!('typingMap' in data) || (data.typingMap is map && data.typingMap.size() <= 50)) &&
              (!('lastReadAtByUser' in data) || (data.lastReadAtByUser is map && data.lastReadAtByUser.size() <= 50)) &&
              (!('unreadCounts' in data) || (data.unreadCounts is map && data.unreadCounts.size() <= 50)) &&
+             (!('disappearingHours' in data) || (data.disappearingHours is int && data.disappearingHours in [0, 24, 168])) &&
              data.lastMessageAt is timestamp && data.lastMessageAt <= request.time &&
              data.createdAt is timestamp && data.createdAt <= request.time &&
              data.updatedAt is timestamp && data.updatedAt <= request.time;
@@ -114,11 +117,15 @@ service cloud.firestore {
              data.senderName is string && data.senderName.size() >= 1 && data.senderName.size() <= 50 &&
              data.senderEmoji is string && data.senderEmoji.size() >= 1 && data.senderEmoji.size() <= 12 &&
              data.text is string && data.text.size() >= 1 && data.text.size() <= 1000 &&
-             (!('messageType' in data) || (data.messageType in ['text', 'image', 'audio', 'file', 'call'])) &&
+             (!('messageType' in data) || (data.messageType in ['text', 'image', 'audio', 'file', 'call', 'poll'])) &&
              (!('mediaBase64' in data) || (data.mediaBase64 is string && data.mediaBase64.size() <= 550000)) &&
              (!('fileName' in data) || (data.fileName is string && data.fileName.size() <= 120)) &&
              (!('mimeType' in data) || (data.mimeType is string && data.mimeType.size() <= 80)) &&
              (!('mediaDurationSec' in data) || (data.mediaDurationSec is int && data.mediaDurationSec >= 0 && data.mediaDurationSec <= 86400)) &&
+             (!('pollOptions' in data) || (data.pollOptions is list && data.pollOptions.size() <= 6)) &&
+             (!('pollVotes' in data) || (data.pollVotes is map && data.pollVotes.size() <= 50)) &&
+             (!('starredBy' in data) || (data.starredBy is list && data.starredBy.size() <= 50)) &&
+             (!('expiresAt' in data) || data.expiresAt is timestamp) &&
              (!('forwarded' in data) || data.forwarded is bool) &&
              data.edited is bool &&
              (!('replyToId' in data) || (data.replyToId is string && data.replyToId.size() <= 128)) &&
@@ -127,6 +134,16 @@ service cloud.firestore {
              data.reactions is map && data.reactions.size() <= 50 &&
              data.participantIds is list && data.participantIds.size() >= 1 && data.participantIds.size() <= 50 &&
              data.participantIds[0] is string &&
+             data.createdAt is timestamp && data.createdAt <= request.time &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidAnnouncement(data) {
+      return data.authorId is string && isValidId(data.authorId) &&
+             data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 50 &&
+             data.title is string && data.title.size() >= 1 && data.title.size() <= 80 &&
+             data.body is string && data.body.size() >= 1 && data.body.size() <= 500 &&
+             (data.priority == 'normal' || data.priority == 'urgent') &&
              data.createdAt is timestamp && data.createdAt <= request.time &&
              data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
@@ -186,7 +203,7 @@ service cloud.firestore {
                        incoming().keys().hasOnly([
                          'userId', 'email', 'displayName', 'handle', 'role', 'approvalStatus',
                          'notificationsEnabled', 'darkThemeEnabled', 'appLockEnabled',
-                         'appLockPinHash', 'lockOnBackground', 'blockedUserIds', 'createdAt', 'updatedAt'
+                         'appLockPinHash', 'lockOnBackground', 'biometricEnabled', 'blockedUserIds', 'createdAt', 'updatedAt'
                        ]);
 
       allow update: if isSignedIn() &&
@@ -203,7 +220,7 @@ service cloud.firestore {
                            incoming().approvalStatus == existing().approvalStatus &&
                            incoming().diff(existing()).affectedKeys().hasOnly([
                              'displayName', 'handle', 'notificationsEnabled', 'darkThemeEnabled',
-                             'appLockEnabled', 'appLockPinHash', 'lockOnBackground', 'blockedUserIds', 'updatedAt'
+                             'appLockEnabled', 'appLockPinHash', 'lockOnBackground', 'biometricEnabled', 'blockedUserIds', 'updatedAt'
                            ])
                          ) ||
                          (
@@ -236,7 +253,7 @@ service cloud.firestore {
                                  request.auth.uid == userId &&
                                  isValidChatPreference(incoming(), chatId) &&
                                  incoming().keys().hasAll(['chatId', 'wallpaperId', 'updatedAt']) &&
-                                 incoming().keys().hasOnly(['chatId', 'wallpaperId', 'pinned', 'muted', 'updatedAt']);
+                                 incoming().keys().hasOnly(['chatId', 'wallpaperId', 'pinned', 'muted', 'locked', 'updatedAt']);
         allow delete: if isSignedIn() && isValidId(userId) && isValidId(chatId) && request.auth.uid == userId;
       }
     }
@@ -334,7 +351,7 @@ service cloud.firestore {
                          'title', 'roomType', 'createdBy', 'participantIds', 'participantNames',
                          'participantHandles', 'joinableByCode', 'inviteCode', 'subtitle',
                          'lastMessageText', 'lastMessageSenderName', 'lastMessageSenderId', 'lastMessageAt',
-                         'typingMap', 'lastReadAtByUser', 'unreadCounts',
+                         'typingMap', 'lastReadAtByUser', 'unreadCounts', 'disappearingHours',
                          'createdAt', 'updatedAt'
                        ]);
 
@@ -354,7 +371,7 @@ service cloud.firestore {
                            incoming().title == existing().title &&
                            incoming().diff(existing()).affectedKeys().hasOnly([
                              'lastMessageText', 'lastMessageSenderName', 'lastMessageSenderId', 'lastMessageAt',
-                             'typingMap', 'lastReadAtByUser', 'unreadCounts', 'updatedAt'
+                             'typingMap', 'lastReadAtByUser', 'unreadCounts', 'disappearingHours', 'updatedAt'
                            ])
                          ) ||
                          (
@@ -413,7 +430,8 @@ service cloud.firestore {
                          ]) &&
                          incoming().keys().hasOnly([
                            'chatId', 'senderId', 'senderName', 'senderEmoji', 'text', 'edited',
-                           'messageType', 'mediaBase64', 'fileName', 'mimeType', 'mediaDurationSec', 'forwarded',
+                           'messageType', 'mediaBase64', 'fileName', 'mimeType', 'mediaDurationSec',
+                           'pollOptions', 'pollVotes', 'starredBy', 'expiresAt', 'forwarded',
                            'replyToId', 'replyToPreview', 'replyToSender', 'reactions',
                            'participantIds', 'createdAt', 'updatedAt'
                          ]) &&
@@ -431,10 +449,10 @@ service cloud.firestore {
                          (
                            (
                              request.auth.uid == existing().senderId &&
-                             incoming().diff(existing()).affectedKeys().hasOnly(['text', 'edited', 'reactions', 'updatedAt'])
+                             incoming().diff(existing()).affectedKeys().hasOnly(['text', 'edited', 'reactions', 'starredBy', 'pollVotes', 'updatedAt'])
                            ) ||
                            (
-                             incoming().diff(existing()).affectedKeys().hasOnly(['reactions', 'updatedAt'])
+                             incoming().diff(existing()).affectedKeys().hasOnly(['reactions', 'starredBy', 'pollVotes', 'updatedAt'])
                            )
                          );
 
@@ -516,6 +534,31 @@ service cloud.firestore {
                        incoming().diff(existing()).affectedKeys().hasOnly(['status', 'startedAt', 'endedAt', 'updatedAt']);
 
       allow delete: if isSignedIn() && isValidId(callId) && request.auth.uid in existing().participantIds;
+    }
+
+    // 9. Admin Broadcast Announcements
+    match /announcements/{announcementId} {
+      allow get: if isSignedIn() && isValidId(announcementId);
+      allow list: if isSignedIn();
+
+      allow create: if isAdmin() &&
+                       isValidId(announcementId) &&
+                       isValidAnnouncement(incoming()) &&
+                       incoming().authorId == request.auth.uid &&
+                       incoming().keys().hasAll([
+                         'authorId', 'authorName', 'title', 'body', 'priority', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'authorId', 'authorName', 'title', 'body', 'priority', 'createdAt', 'updatedAt'
+                       ]);
+
+      allow update: if isAdmin() &&
+                       isValidId(announcementId) &&
+                       isValidAnnouncement(incoming()) &&
+                       incoming().authorId == existing().authorId &&
+                       incoming().createdAt == existing().createdAt;
+
+      allow delete: if isAdmin() && isValidId(announcementId);
     }
   }
 }

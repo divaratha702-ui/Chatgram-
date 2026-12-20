@@ -16,6 +16,7 @@
         "appLockEnabled": { "type": "boolean", "description": "Whether App Lock PIN is active." },
         "appLockPinHash": { "type": "string", "description": "SHA-256 hash of user App Lock PIN." },
         "lockOnBackground": { "type": "boolean", "description": "Auto-lock when app returns from background." },
+        "biometricEnabled": { "type": "boolean", "description": "Whether Fingerprint/Face unlock is enabled for App and Chat Lock." },
         "blockedUserIds": { "type": "array", "description": "List of blocked user UIDs." },
         "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on creation." },
         "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp on update." }
@@ -45,13 +46,14 @@
     },
     "ChatPreference": {
       "title": "ChatPreference",
-      "description": "Per-user custom wallpaper, pin, and mute settings for an individual chat.",
+      "description": "Per-user custom wallpaper, pin, mute, and lock settings for an individual chat.",
       "type": "object",
       "properties": {
         "chatId": { "type": "string", "description": "Target chat ID." },
         "wallpaperId": { "type": "string", "description": "Selected wallpaper theme key." },
         "pinned": { "type": "boolean", "description": "Whether chat is pinned to top." },
         "muted": { "type": "boolean", "description": "Whether notifications are muted." },
+        "locked": { "type": "boolean", "description": "Whether individual chat requires PIN/biometric unlock." },
         "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp on update." }
       },
       "required": ["chatId", "wallpaperId", "updatedAt"]
@@ -100,6 +102,7 @@
         "typingMap": { "type": "object", "description": "Map of UID to Name|epochMillis for live typing." },
         "lastReadAtByUser": { "type": "object", "description": "Map of UID to server timestamp of last read." },
         "unreadCounts": { "type": "object", "description": "Map of UID to unread message count." },
+        "disappearingHours": { "type": "integer", "description": "0 = off, 24 = 24h, 168 = 7d auto-expire timer." },
         "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on creation." },
         "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp on update." }
       },
@@ -119,11 +122,15 @@
         "senderName": { "type": "string", "description": "Sender display name." },
         "senderEmoji": { "type": "string", "description": "Sender avatar emoji." },
         "text": { "type": "string", "description": "Message text body or media caption." },
-        "messageType": { "type": "string", "enum": ["text", "image", "audio", "file", "call"], "description": "Payload kind." },
+        "messageType": { "type": "string", "enum": ["text", "image", "audio", "file", "call", "poll"], "description": "Payload kind." },
         "mediaBase64": { "type": "string", "description": "Optional compressed image, AAC audio, or small file payload." },
         "fileName": { "type": "string", "description": "Optional attachment filename." },
         "mimeType": { "type": "string", "description": "Optional attachment MIME type." },
         "mediaDurationSec": { "type": "integer", "description": "Optional voice note or call duration in seconds." },
+        "pollOptions": { "type": "array", "description": "Optional poll choices (2 to 6 items)." },
+        "pollVotes": { "type": "object", "description": "Optional map of voter UID to selected option index." },
+        "starredBy": { "type": "array", "description": "List of UIDs who starred this message." },
+        "expiresAt": { "type": "string", "format": "date-time", "description": "Optional disappearing message expiry timestamp." },
         "forwarded": { "type": "boolean", "description": "Whether message was forwarded." },
         "edited": { "type": "boolean", "description": "Whether message text was edited." },
         "replyToId": { "type": "string", "description": "Optional replied message ID." },
@@ -185,6 +192,21 @@
         "chatId", "callerId", "callerName", "callerHandle", "calleeId",
         "calleeName", "callType", "status", "participantIds", "createdAt", "updatedAt"
       ]
+    },
+    "BroadcastAnnouncement": {
+      "title": "BroadcastAnnouncement",
+      "description": "Admin-published system-wide announcement visible to approved Chatgram users.",
+      "type": "object",
+      "properties": {
+        "authorId": { "type": "string", "description": "Admin UID." },
+        "authorName": { "type": "string", "description": "Admin display name." },
+        "title": { "type": "string", "description": "Announcement headline." },
+        "body": { "type": "string", "description": "Announcement body." },
+        "priority": { "type": "string", "enum": ["normal", "urgent"], "description": "Urgency level." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on creation." },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp on update." }
+      },
+      "required": ["authorId", "authorName", "title", "body", "priority", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -194,7 +216,7 @@
     },
     "/users/{userId}/chat_prefs/{chatId}": {
       "schema": { "$ref": "#/entities/ChatPreference" },
-      "description": "Per-user custom wallpaper, pin, and mute settings for each chat."
+      "description": "Per-user custom wallpaper, pin, mute, and lock settings for each chat."
     },
     "/access_requests/{userId}": {
       "schema": { "$ref": "#/entities/AccessRequest" },
@@ -210,7 +232,7 @@
     },
     "/chats/{chatId}/messages/{messageId}": {
       "schema": { "$ref": "#/entities/ChatMessage" },
-      "description": "Real-time messages supporting text, media, voice notes, forwarding, and edit."
+      "description": "Real-time messages supporting text, media, voice notes, polls, stars, expiry, and edit."
     },
     "/moments/{momentId}": {
       "schema": { "$ref": "#/entities/MomentPost" },
@@ -219,6 +241,10 @@
     "/calls/{callId}": {
       "schema": { "$ref": "#/entities/CallSession" },
       "description": "Real-time voice and video call signaling scoped to participantIds."
+    },
+    "/announcements/{announcementId}": {
+      "schema": { "$ref": "#/entities/BroadcastAnnouncement" },
+      "description": "Admin broadcast announcements readable by all signed-in users."
     }
   }
 }

@@ -22,6 +22,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Forward
 import androidx.compose.material.icons.automirrored.filled.Reply
 import androidx.compose.material.icons.filled.AttachFile
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Done
@@ -29,6 +30,10 @@ import androidx.compose.material.icons.filled.DoneAll
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Poll
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.StarBorder
+import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -56,6 +61,7 @@ import com.example.media.ChatgramMediaHelper
 @Composable
 fun MessageBubbleItem(
     message: ChatMessage,
+    currentUserId: String,
     isMine: Boolean,
     isGroup: Boolean,
     isReadByPeers: Boolean,
@@ -66,6 +72,8 @@ fun MessageBubbleItem(
     onEdit: () -> Unit,
     onForward: () -> Unit,
     onReact: (String) -> Unit,
+    onToggleStar: () -> Unit,
+    onVotePoll: (Long) -> Unit,
     onDelete: () -> Unit,
     onOpenImage: (String) -> Unit,
     onToggleVoicePlay: () -> Unit,
@@ -316,6 +324,110 @@ fun MessageBubbleItem(
                         }
                     }
 
+                    "poll" -> {
+                        val totalVotes = message.pollVotes.size
+                        val myVote = message.pollVotes[currentUserId]
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Poll,
+                                    contentDescription = "Poll",
+                                    tint = if (isMine) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.secondary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Text(
+                                    text = "POLL · $totalVotes vote${if (totalVotes == 1) "" else "s"}",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (isMine) MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.85f)
+                                    else MaterialTheme.colorScheme.secondary
+                                )
+                            }
+                            Text(
+                                text = message.text,
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.Bold,
+                                color = if (isMine) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface
+                            )
+                            message.pollOptions.forEachIndexed { idx, optionText ->
+                                val idxLong = idx.toLong()
+                                val count = message.pollVotes.values.count { it == idxLong }
+                                val pct = if (totalVotes > 0) (count * 100) / totalVotes else 0
+                                val fraction = if (totalVotes > 0) count.toFloat() / totalVotes.toFloat() else 0f
+                                val selected = myVote == idxLong
+                                Surface(
+                                    onClick = { onVotePoll(idxLong) },
+                                    shape = RoundedCornerShape(12.dp),
+                                    color = if (isMine) {
+                                        MaterialTheme.colorScheme.onPrimary.copy(alpha = if (selected) 0.28f else 0.14f)
+                                    } else {
+                                        if (selected) MaterialTheme.colorScheme.primaryContainer
+                                        else MaterialTheme.colorScheme.surfaceVariant
+                                    },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .minimumInteractiveComponentSize()
+                                        .testTag("poll_option_${message.id}_$idx")
+                                ) {
+                                    Box(modifier = Modifier.fillMaxWidth()) {
+                                        if (fraction > 0f) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .matchParentSize()
+                                                    .fillMaxWidth(fraction)
+                                                    .background(
+                                                        if (isMine) MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.18f)
+                                                        else MaterialTheme.colorScheme.primary.copy(alpha = 0.18f)
+                                                    )
+                                            )
+                                        }
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 10.dp, vertical = 10.dp),
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.SpaceBetween
+                                        ) {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                                modifier = Modifier.weight(1f)
+                                            ) {
+                                                if (selected) {
+                                                    Icon(
+                                                        imageVector = Icons.Filled.CheckCircle,
+                                                        contentDescription = "Your vote",
+                                                        tint = if (isMine) MaterialTheme.colorScheme.onPrimary
+                                                        else MaterialTheme.colorScheme.primary,
+                                                        modifier = Modifier.size(16.dp)
+                                                    )
+                                                }
+                                                Text(
+                                                    text = optionText,
+                                                    style = MaterialTheme.typography.bodyMedium,
+                                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+                                                    color = if (isMine) MaterialTheme.colorScheme.onPrimary
+                                                    else MaterialTheme.colorScheme.onSurface
+                                                )
+                                            }
+                                            Spacer(modifier = Modifier.width(8.dp))
+                                            Text(
+                                                text = "$count ($pct%)",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = FontWeight.SemiBold,
+                                                color = if (isMine) MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.9f)
+                                                else MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
                     else -> {
                         Text(
                             text = message.text,
@@ -326,11 +438,29 @@ fun MessageBubbleItem(
                 }
 
                 Spacer(modifier = Modifier.height(3.dp))
+                val isStarred = currentUserId in message.starredBy
                 Row(
                     horizontalArrangement = Arrangement.spacedBy(5.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier.align(Alignment.End)
                 ) {
+                    if (message.expiresAt != null) {
+                        Icon(
+                            imageVector = Icons.Filled.Timer,
+                            contentDescription = "Disappearing message",
+                            tint = if (isMine) MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.72f)
+                            else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(12.dp)
+                        )
+                    }
+                    if (isStarred) {
+                        Icon(
+                            imageVector = Icons.Filled.Star,
+                            contentDescription = "Starred",
+                            tint = Color(0xFFFACC15),
+                            modifier = Modifier.size(13.dp)
+                        )
+                    }
                     if (message.edited) {
                         Text(
                             text = "edited",
@@ -419,6 +549,18 @@ fun MessageBubbleItem(
                         Icon(
                             imageVector = Icons.AutoMirrored.Filled.Forward,
                             contentDescription = "Forward",
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                    val starred = currentUserId in message.starredBy
+                    IconButton(
+                        onClick = onToggleStar,
+                        modifier = Modifier.testTag("star_message_button")
+                    ) {
+                        Icon(
+                            imageVector = if (starred) Icons.Filled.Star else Icons.Filled.StarBorder,
+                            contentDescription = if (starred) "Unstar message" else "Star message",
+                            tint = if (starred) Color(0xFFFACC15) else MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.size(20.dp)
                         )
                     }
