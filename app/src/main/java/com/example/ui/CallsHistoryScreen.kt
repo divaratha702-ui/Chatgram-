@@ -56,6 +56,8 @@ fun CallsHistoryScreen(
         modifier = Modifier.fillMaxSize(),
         contentAlignment = Alignment.TopCenter
     ) {
+        ChatgramAuroraBackdrop()
+
         Column(
             modifier = Modifier
                 .widthIn(max = 720.dp)
@@ -68,7 +70,8 @@ fun CallsHistoryScreen(
             ) {
                 Text(
                     text = stringResource(R.string.tab_calls),
-                    style = MaterialTheme.typography.headlineMedium
+                    style = MaterialTheme.typography.headlineMedium,
+                    fontWeight = FontWeight.Bold
                 )
                 Text(
                     text = "Voice & video calls with your Chatgram contacts",
@@ -166,10 +169,8 @@ fun CallsHistoryScreen(
                                     else -> "Missed call"
                                 }
 
-                                Surface(
-                                    shape = RoundedCornerShape(20.dp),
-                                    color = MaterialTheme.colorScheme.surface,
-                                    tonalElevation = 1.dp,
+                                NeonGlassCard(
+                                    shape = RoundedCornerShape(22.dp),
                                     modifier = Modifier
                                         .fillMaxWidth()
                                         .testTag("call_history_item_${call.id}")
@@ -181,14 +182,15 @@ fun CallsHistoryScreen(
                                         ChatgramAvatar(
                                             emoji = if (isVideo) "📹" else "📞",
                                             accentIndex = (call.id.hashCode().let { if (it < 0) -it else it } % 8).toLong(),
-                                            size = 48.dp
+                                            size = 48.dp,
+                                            hasRing = true
                                         )
                                         Spacer(modifier = Modifier.width(12.dp))
                                         Column(modifier = Modifier.weight(1f)) {
                                             Text(
                                                 text = peerName.ifBlank { "Chatgram Call" },
                                                 style = MaterialTheme.typography.titleMedium,
-                                                fontWeight = FontWeight.SemiBold,
+                                                fontWeight = FontWeight.Bold,
                                                 maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis
                                             )

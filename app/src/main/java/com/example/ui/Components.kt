@@ -129,6 +129,78 @@ fun formatInstagramPresence(profile: PublicProfile?): PresenceDisplay {
 }
 
 @Composable
+fun ChatgramAuroraBackdrop(modifier: Modifier = Modifier) {
+    val primaryGlow = MaterialTheme.colorScheme.primary
+    val tertiaryGlow = MaterialTheme.colorScheme.tertiary
+    val bgColor = MaterialTheme.colorScheme.background
+    Canvas(
+        modifier = modifier
+            .fillMaxSize()
+            .background(bgColor)
+    ) {
+        drawRect(
+            brush = Brush.radialGradient(
+                colors = listOf(primaryGlow.copy(alpha = 0.16f), Color.Transparent),
+                center = Offset(size.width * 0.15f, size.height * 0.08f),
+                radius = size.maxDimension * 0.55f
+            )
+        )
+        drawRect(
+            brush = Brush.radialGradient(
+                colors = listOf(tertiaryGlow.copy(alpha = 0.12f), Color.Transparent),
+                center = Offset(size.width * 0.92f, size.height * 0.78f),
+                radius = size.maxDimension * 0.5f
+            )
+        )
+    }
+}
+
+@Composable
+fun NeonGlassCard(
+    modifier: Modifier = Modifier,
+    shape: RoundedCornerShape = RoundedCornerShape(22.dp),
+    containerAlpha: Float = 0.88f,
+    highlightBorder: Boolean = true,
+    onClick: (() -> Unit)? = null,
+    content: @Composable () -> Unit
+) {
+    val borderBrush = Brush.linearGradient(
+        if (highlightBorder) {
+            listOf(
+                MaterialTheme.colorScheme.primary.copy(alpha = 0.45f),
+                MaterialTheme.colorScheme.tertiary.copy(alpha = 0.25f),
+                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+            )
+        } else {
+            listOf(
+                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f),
+                MaterialTheme.colorScheme.primary.copy(alpha = 0.18f)
+            )
+        }
+    )
+    if (onClick != null) {
+        Surface(
+            onClick = onClick,
+            shape = shape,
+            color = MaterialTheme.colorScheme.surface.copy(alpha = containerAlpha),
+            border = androidx.compose.foundation.BorderStroke(1.dp, borderBrush),
+            tonalElevation = 2.dp,
+            modifier = modifier,
+            content = content
+        )
+    } else {
+        Surface(
+            shape = shape,
+            color = MaterialTheme.colorScheme.surface.copy(alpha = containerAlpha),
+            border = androidx.compose.foundation.BorderStroke(1.dp, borderBrush),
+            tonalElevation = 2.dp,
+            modifier = modifier,
+            content = content
+        )
+    }
+}
+
+@Composable
 fun ChatgramAvatar(
     emoji: String,
     accentIndex: Long,
@@ -146,7 +218,17 @@ fun ChatgramAvatar(
             Modifier
                 .fillMaxSize()
                 .clip(CircleShape)
-                .border(2.dp, Brush.linearGradient(listOf(pair.first, pair.second)), CircleShape)
+                .border(
+                    width = 2.dp,
+                    brush = Brush.linearGradient(
+                        listOf(
+                            MaterialTheme.colorScheme.primary,
+                            MaterialTheme.colorScheme.tertiary,
+                            pair.first
+                        )
+                    ),
+                    shape = CircleShape
+                )
                 .padding(3.dp)
         } else {
             Modifier.fillMaxSize()

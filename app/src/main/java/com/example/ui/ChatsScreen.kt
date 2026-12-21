@@ -2,6 +2,8 @@ package com.example.ui
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -37,19 +39,24 @@ import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockOpen
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Notifications
+import androidx.compose.material.icons.filled.NotificationsNone
 import androidx.compose.material.icons.filled.NotificationsOff
 import androidx.compose.material.icons.filled.PersonSearch
 import androidx.compose.material.icons.filled.PushPin
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Badge
+import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.FloatingActionButton
+import androidx.compose.material3.FloatingActionButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -66,13 +73,18 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
@@ -118,558 +130,646 @@ fun ChatsScreen(
     val looksLikeHandleSearch = cleanIdCandidate.matches(Regex("^[a-z0-9_]{3,24}$"))
     val blockedIds = userAccount?.blockedUserIds.orEmpty().toSet()
 
-    Scaffold(
-        floatingActionButton = {
-            FloatingActionButton(
-                onClick = onOpenNewChatSheet,
-                containerColor = MaterialTheme.colorScheme.primary,
-                contentColor = MaterialTheme.colorScheme.onPrimary,
-                modifier = Modifier.testTag("new_chat_fab")
-            ) {
-                Icon(Icons.Filled.Add, contentDescription = stringResource(R.string.new_chat))
-            }
-        }
-    ) { innerPadding ->
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .padding(innerPadding),
-            contentAlignment = Alignment.TopCenter
-        ) {
-            Column(
-                modifier = Modifier
-                    .widthIn(max = 720.dp)
-                    .fillMaxSize()
-            ) {
-                // Header
-                Row(
+    Box(modifier = Modifier.fillMaxSize()) {
+        ChatgramAuroraBackdrop()
+
+        Scaffold(
+            containerColor = Color.Transparent,
+            floatingActionButton = {
+                FloatingActionButton(
+                    onClick = onOpenNewChatSheet,
+                    shape = CircleShape,
+                    containerColor = Color.Transparent,
+                    elevation = FloatingActionButtonDefaults.elevation(0.dp, 0.dp),
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(start = 20.dp, end = 8.dp, top = 12.dp, bottom = 6.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                        .size(58.dp)
+                        .testTag("new_chat_fab")
                 ) {
-                    Column {
-                        Text(
-                            text = stringResource(R.string.app_name),
-                            style = MaterialTheme.typography.headlineMedium,
-                            color = MaterialTheme.colorScheme.onBackground
-                        )
-                        if (userAccount != null && userAccount.handle.isNotBlank()) {
-                            Text(
-                                text = "@${userAccount.handle} · Active now",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.primary
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .clip(CircleShape)
+                            .background(
+                                Brush.linearGradient(
+                                    listOf(
+                                        MaterialTheme.colorScheme.primary,
+                                        MaterialTheme.colorScheme.tertiary
+                                    )
+                                )
                             )
+                            .border(1.dp, Color.White.copy(alpha = 0.35f), CircleShape),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            Icons.Filled.Add,
+                            contentDescription = stringResource(R.string.new_chat),
+                            tint = Color.White,
+                            modifier = Modifier.size(28.dp)
+                        )
+                    }
+                }
+            }
+        ) { innerPadding ->
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(innerPadding),
+                contentAlignment = Alignment.TopCenter
+            ) {
+                Column(
+                    modifier = Modifier
+                        .widthIn(max = 720.dp)
+                        .fillMaxSize()
+                ) {
+                    // Neon Brand Header
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(start = 18.dp, end = 8.dp, top = 12.dp, bottom = 8.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(42.dp)
+                                    .clip(RoundedCornerShape(14.dp))
+                                    .border(
+                                        1.5.dp,
+                                        Brush.linearGradient(
+                                            listOf(
+                                                MaterialTheme.colorScheme.primary,
+                                                MaterialTheme.colorScheme.tertiary
+                                            )
+                                        ),
+                                        RoundedCornerShape(14.dp)
+                                    )
+                            ) {
+                                Image(
+                                    painter = painterResource(id = R.drawable.chatgram_brand_logo),
+                                    contentDescription = stringResource(R.string.app_name),
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                            }
+                            Column {
+                                Text(
+                                    text = buildAnnotatedString {
+                                        withStyle(
+                                            SpanStyle(
+                                                color = MaterialTheme.colorScheme.onBackground,
+                                                fontWeight = FontWeight.ExtraBold
+                                            )
+                                        ) {
+                                            append("Chat")
+                                        }
+                                        withStyle(
+                                            SpanStyle(
+                                                color = MaterialTheme.colorScheme.primary,
+                                                fontWeight = FontWeight.ExtraBold
+                                            )
+                                        ) {
+                                            append("gram")
+                                        }
+                                    },
+                                    style = MaterialTheme.typography.headlineSmall
+                                )
+                                Text(
+                                    text = "Chat • Connect • Share",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            if (announcements.isNotEmpty()) {
+                                IconButton(
+                                    onClick = onOpenAnnouncements,
+                                    modifier = Modifier.testTag("announcements_button")
+                                ) {
+                                    BadgedBox(
+                                        badge = {
+                                            Badge(containerColor = MaterialTheme.colorScheme.error) {
+                                                Text("${announcements.size}", color = Color.White)
+                                            }
+                                        }
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.NotificationsNone,
+                                            contentDescription = "Admin announcements",
+                                            tint = MaterialTheme.colorScheme.onBackground
+                                        )
+                                    }
+                                }
+                            }
+                            if (userAccount?.appLockEnabled == true && (userAccount.appLockPinHash.isNotBlank() || userAccount.biometricEnabled)) {
+                                IconButton(
+                                    onClick = onLockNow,
+                                    modifier = Modifier.testTag("header_lock_button")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Lock,
+                                        contentDescription = "Lock app",
+                                        tint = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                            }
+                            Box {
+                                IconButton(
+                                    onClick = { headerMenuExpanded = true },
+                                    modifier = Modifier.testTag("chats_menu_button")
+                                ) {
+                                    Icon(Icons.Filled.MoreVert, contentDescription = "Chat options")
+                                }
+                                DropdownMenu(
+                                    expanded = headerMenuExpanded,
+                                    onDismissRequest = { headerMenuExpanded = false }
+                                ) {
+                                    DropdownMenuItem(
+                                        text = { Text("Find @id or New Chat") },
+                                        leadingIcon = { Icon(Icons.Filled.PersonSearch, contentDescription = null) },
+                                        onClick = {
+                                            headerMenuExpanded = false
+                                            onOpenNewChatSheet()
+                                        }
+                                    )
+                                    DropdownMenuItem(
+                                        text = { Text("Delete All Chats", color = MaterialTheme.colorScheme.error) },
+                                        leadingIcon = {
+                                            Icon(
+                                                Icons.Filled.DeleteSweep,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.error
+                                            )
+                                        },
+                                        onClick = {
+                                            headerMenuExpanded = false
+                                            confirmDeleteAll = true
+                                        }
+                                    )
+                                }
+                            }
                         }
                     }
 
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        if (announcements.isNotEmpty()) {
-                            IconButton(
-                                onClick = onOpenAnnouncements,
-                                modifier = Modifier.testTag("announcements_button")
+                    val latestAnnouncement = announcements.firstOrNull()
+                    if (latestAnnouncement != null && dismissedAnnouncementId != latestAnnouncement.id) {
+                        val isUrgent = latestAnnouncement.priority == "urgent"
+                        NeonGlassCard(
+                            onClick = onOpenAnnouncements,
+                            shape = RoundedCornerShape(16.dp),
+                            highlightBorder = isUrgent,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp)
+                                .padding(bottom = 6.dp)
+                                .testTag("announcement_banner")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(start = 12.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Icon(
                                     imageVector = Icons.Filled.Campaign,
-                                    contentDescription = "Admin announcements",
-                                    tint = if (announcements.firstOrNull()?.priority == "urgent") {
-                                        MaterialTheme.colorScheme.error
-                                    } else {
-                                        MaterialTheme.colorScheme.primary
-                                    }
+                                    contentDescription = null,
+                                    tint = if (isUrgent) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(20.dp)
                                 )
-                            }
-                        }
-                        if (userAccount?.appLockEnabled == true && (userAccount.appLockPinHash.isNotBlank() || userAccount.biometricEnabled)) {
-                            IconButton(
-                                onClick = onLockNow,
-                                modifier = Modifier.testTag("header_lock_button")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.Lock,
-                                    contentDescription = "Lock app",
-                                    tint = MaterialTheme.colorScheme.secondary
-                                )
-                            }
-                        }
-                        Box {
-                            IconButton(
-                                onClick = { headerMenuExpanded = true },
-                                modifier = Modifier.testTag("chats_menu_button")
-                            ) {
-                                Icon(Icons.Filled.MoreVert, contentDescription = "Chat options")
-                            }
-                            DropdownMenu(
-                                expanded = headerMenuExpanded,
-                                onDismissRequest = { headerMenuExpanded = false }
-                            ) {
-                                DropdownMenuItem(
-                                    text = { Text("Find @id or New Chat") },
-                                    leadingIcon = { Icon(Icons.Filled.PersonSearch, contentDescription = null) },
-                                    onClick = {
-                                        headerMenuExpanded = false
-                                        onOpenNewChatSheet()
-                                    }
-                                )
-                                DropdownMenuItem(
-                                    text = { Text("Delete All Chats", color = MaterialTheme.colorScheme.error) },
-                                    leadingIcon = {
-                                        Icon(
-                                            Icons.Filled.DeleteSweep,
-                                            contentDescription = null,
-                                            tint = MaterialTheme.colorScheme.error
-                                        )
-                                    },
-                                    onClick = {
-                                        headerMenuExpanded = false
-                                        confirmDeleteAll = true
-                                    }
-                                )
-                            }
-                        }
-                    }
-                }
-
-                val latestAnnouncement = announcements.firstOrNull()
-                if (latestAnnouncement != null && dismissedAnnouncementId != latestAnnouncement.id) {
-                    val isUrgent = latestAnnouncement.priority == "urgent"
-                    Surface(
-                        onClick = onOpenAnnouncements,
-                        shape = RoundedCornerShape(16.dp),
-                        color = if (isUrgent) MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.8f)
-                        else MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp)
-                            .padding(bottom = 8.dp)
-                            .testTag("announcement_banner")
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(start = 12.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.Campaign,
-                                contentDescription = null,
-                                tint = if (isUrgent) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(20.dp)
-                            )
-                            Spacer(modifier = Modifier.width(10.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = if (isUrgent) "URGENT · ${latestAnnouncement.title}" else latestAnnouncement.title,
-                                    style = MaterialTheme.typography.labelLarge,
-                                    fontWeight = FontWeight.Bold,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                                Text(
-                                    text = latestAnnouncement.body,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                            IconButton(onClick = { dismissedAnnouncementId = latestAnnouncement.id }) {
-                                Icon(Icons.Filled.Close, contentDescription = "Dismiss announcement", modifier = Modifier.size(18.dp))
-                            }
-                        }
-                    }
-                }
-
-                // Compact Search Pill
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp)
-                        .heightIn(min = 48.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Surface(
-                        shape = RoundedCornerShape(19.dp),
-                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(38.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .padding(start = 12.dp, end = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.Search,
-                                contentDescription = "Search",
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Box(
-                                modifier = Modifier.weight(1f),
-                                contentAlignment = Alignment.CenterStart
-                            ) {
-                                if (searchQuery.isEmpty()) {
+                                Spacer(modifier = Modifier.width(10.dp))
+                                Column(modifier = Modifier.weight(1f)) {
                                     Text(
-                                        text = "Search chats or @id",
-                                        style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp),
+                                        text = if (isUrgent) "URGENT · ${latestAnnouncement.title}" else latestAnnouncement.title,
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = latestAnnouncement.body,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 }
-                                BasicTextField(
-                                    value = searchQuery,
-                                    onValueChange = {
-                                        searchQuery = it
-                                        if (it.isBlank()) onClearLookup()
-                                    },
-                                    singleLine = true,
-                                    textStyle = MaterialTheme.typography.bodyMedium.copy(
-                                        fontSize = 14.sp,
-                                        color = MaterialTheme.colorScheme.onSurface
-                                    ),
-                                    cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .testTag("search_chats_input")
-                                )
-                            }
-                            if (searchQuery.isNotEmpty()) {
-                                Box(
-                                    modifier = Modifier
-                                        .minimumInteractiveComponentSize()
-                                        .size(28.dp)
-                                        .clip(CircleShape)
-                                        .clickable {
-                                            searchQuery = ""
-                                            onClearLookup()
-                                        },
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Filled.Close,
-                                        contentDescription = "Clear search",
-                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        modifier = Modifier.size(16.dp)
-                                    )
+                                IconButton(onClick = { dismissedAnnouncementId = latestAnnouncement.id }) {
+                                    Icon(Icons.Filled.Close, contentDescription = "Dismiss announcement", modifier = Modifier.size(18.dp))
                                 }
                             }
                         }
                     }
-                }
 
-                // Instagram-style @id quick search action & result card
-                if (looksLikeHandleSearch) {
-                    Spacer(modifier = Modifier.height(6.dp))
-                    Surface(
-                        onClick = { onLookupId(cleanIdCandidate) },
-                        shape = RoundedCornerShape(14.dp),
-                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f),
+                    // Compact Glass Search Pill
+                    Box(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 16.dp)
-                            .testTag("quick_lookup_id_card")
+                            .heightIn(min = 48.dp),
+                        contentAlignment = Alignment.Center
                     ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(
-                                imageVector = Icons.Filled.PersonSearch,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                                modifier = Modifier.size(18.dp)
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = "Find Chatgram ID @$cleanIdCandidate",
-                                style = MaterialTheme.typography.labelLarge,
-                                color = MaterialTheme.colorScheme.onPrimaryContainer
-                            )
-                        }
-                    }
-                }
-
-                if (!searchError.isNullOrBlank()) {
-                    Text(
-                        text = searchError,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.error,
-                        modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp)
-                    )
-                }
-
-                searchedProfile?.let { profile ->
-                    val presence = formatInstagramPresence(profile)
-                    Surface(
-                        shape = RoundedCornerShape(18.dp),
-                        color = MaterialTheme.colorScheme.surfaceVariant,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 6.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(12.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            ChatgramAvatar(
-                                emoji = profile.avatarEmoji,
-                                accentIndex = profile.accentIndex,
-                                size = 44.dp,
-                                showOnlineDot = presence.isLiveOnline,
-                                imageBase64 = profile.avatarImageBase64
-                            )
-                            Spacer(modifier = Modifier.width(12.dp))
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text(
-                                    text = profile.displayName,
-                                    style = MaterialTheme.typography.titleSmall,
-                                    fontWeight = FontWeight.Bold
+                        Surface(
+                            shape = RoundedCornerShape(19.dp),
+                            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.85f),
+                            border = BorderStroke(
+                                1.dp,
+                                Brush.linearGradient(
+                                    listOf(
+                                        MaterialTheme.colorScheme.primary.copy(alpha = 0.4f),
+                                        MaterialTheme.colorScheme.tertiary.copy(alpha = 0.25f)
+                                    )
                                 )
-                                Text(
-                                    text = "@${profile.handle} · ${presence.label}",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.primary
-                                )
-                            }
-                            Button(
-                                onClick = {
-                                    onClearLookup()
-                                    searchQuery = ""
-                                    onStartDirectChat(profile.handle)
-                                },
-                                modifier = Modifier.height(48.dp)
-                            ) {
-                                Text("Message")
-                            }
-                        }
-                    }
-                }
-
-                // Filter chips (Locked chats are intentionally hidden inside the Locked Chats folder)
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState())
-                        .padding(horizontal = 16.dp, vertical = 6.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    listOf("All", "Unread", "Pinned", "Direct", "Groups").forEach { filter ->
-                        FilterChip(
-                            selected = activeFilter == filter,
-                            onClick = { activeFilter = filter },
-                            label = { Text(filter) }
-                        )
-                    }
-                }
-
-                // Chat list
-                when (chatsState) {
-                    is UiState.Loading -> {
-                        Box(
-                            modifier = Modifier.fillMaxSize(),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            CircularProgressIndicator()
-                        }
-                    }
-
-                    is UiState.Error -> {
-                        Box(
+                            ),
                             modifier = Modifier
-                                .fillMaxSize()
-                                .padding(24.dp),
-                            contentAlignment = Alignment.Center
+                                .fillMaxWidth()
+                                .height(38.dp)
                         ) {
-                            Text(
-                                text = chatsState.message,
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.error
-                            )
-                        }
-                    }
-
-                    is UiState.Success -> {
-                        val lockedRooms = remember(chatsState.data, chatPrefsMap) {
-                            chatsState.data.filter { chatPrefsMap[it.id]?.locked == true }
-                        }
-                        val unlockedFiltered = remember(chatsState.data, chatPrefsMap, searchQuery, activeFilter, currentUserId) {
-                            chatsState.data
-                                .filter { room ->
-                                    val pref = chatPrefsMap[room.id]
-                                    if (pref?.locked == true) return@filter false
-                                    val unread = room.unreadCounts[currentUserId] ?: 0L
-                                    val matchesFilter = when (activeFilter) {
-                                        "Unread" -> unread > 0L
-                                        "Pinned" -> pref?.pinned == true
-                                        "Direct" -> room.roomType == "direct"
-                                        "Groups" -> room.roomType == "group"
-                                        else -> true
-                                    }
-                                    val resolvedName = resolveChatTitle(room, currentUserId)
-                                    val matchesQuery = searchQuery.isBlank() ||
-                                        resolvedName.contains(searchQuery, ignoreCase = true) ||
-                                        room.lastMessageText.contains(searchQuery, ignoreCase = true) ||
-                                        room.participantHandles.values.any { it.contains(cleanIdCandidate, ignoreCase = true) }
-                                    matchesFilter && matchesQuery
-                                }
-                                .sortedByDescending { room ->
-                                    if (chatPrefsMap[room.id]?.pinned == true) 1 else 0
-                                }
-                        }
-
-                        if (unlockedFiltered.isEmpty() && lockedRooms.isEmpty()) {
-                            Column(
+                            Row(
                                 modifier = Modifier
                                     .fillMaxSize()
-                                    .padding(28.dp),
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.Center
+                                    .padding(start = 12.dp, end = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Image(
-                                    painter = painterResource(id = R.drawable.img_empty_chats_1797752911614),
-                                    contentDescription = "No chats yet",
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier
-                                        .size(170.dp)
-                                        .clip(RoundedCornerShape(24.dp))
+                                Icon(
+                                    imageVector = Icons.Filled.Search,
+                                    contentDescription = "Search",
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(18.dp)
                                 )
-                                Spacer(modifier = Modifier.height(16.dp))
-                                Text(
-                                    text = stringResource(R.string.empty_chats_title),
-                                    style = MaterialTheme.typography.titleLarge
-                                )
-                                Spacer(modifier = Modifier.height(6.dp))
-                                Text(
-                                    text = stringResource(R.string.empty_chats_body),
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                                Spacer(modifier = Modifier.height(16.dp))
-                                Button(onClick = onOpenNewChatSheet) {
-                                    Text(stringResource(R.string.new_chat))
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Box(
+                                    modifier = Modifier.weight(1f),
+                                    contentAlignment = Alignment.CenterStart
+                                ) {
+                                    if (searchQuery.isEmpty()) {
+                                        Text(
+                                            text = "Search chats or @id…",
+                                            style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp),
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    BasicTextField(
+                                        value = searchQuery,
+                                        onValueChange = {
+                                            searchQuery = it
+                                            if (it.isBlank()) onClearLookup()
+                                        },
+                                        singleLine = true,
+                                        textStyle = MaterialTheme.typography.bodyMedium.copy(
+                                            fontSize = 14.sp,
+                                            color = MaterialTheme.colorScheme.onSurface
+                                        ),
+                                        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .testTag("search_chats_input")
+                                    )
+                                }
+                                if (searchQuery.isNotEmpty()) {
+                                    Box(
+                                        modifier = Modifier
+                                            .minimumInteractiveComponentSize()
+                                            .size(28.dp)
+                                            .clip(CircleShape)
+                                            .clickable {
+                                                searchQuery = ""
+                                                onClearLookup()
+                                            },
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.Close,
+                                            contentDescription = "Clear search",
+                                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.size(16.dp)
+                                        )
+                                    }
                                 }
                             }
-                        } else {
-                            LazyColumn(
-                                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
-                                verticalArrangement = Arrangement.spacedBy(10.dp),
-                                modifier = Modifier.fillMaxSize()
+                        }
+                    }
+
+                    // Instagram-style @id quick search action & result card
+                    if (looksLikeHandleSearch) {
+                        Spacer(modifier = Modifier.height(6.dp))
+                        NeonGlassCard(
+                            onClick = { onLookupId(cleanIdCandidate) },
+                            shape = RoundedCornerShape(14.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp)
+                                .testTag("quick_lookup_id_card")
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
-                                if (lockedRooms.isNotEmpty() && searchQuery.isBlank()) {
-                                    item(key = "locked_chats_folder") {
-                                        Surface(
-                                            onClick = {
-                                                if (lockedChatsUnlocked) onLockLockedFolder()
-                                                else onRequestUnlockLockedChats()
-                                            },
-                                            shape = RoundedCornerShape(18.dp),
-                                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.75f),
-                                            border = BorderStroke(
-                                                1.dp,
-                                                MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)
-                                            ),
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .testTag("locked_chats_folder_row")
-                                        ) {
-                                            Row(
+                                Icon(
+                                    imageVector = Icons.Filled.PersonSearch,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = "Find Chatgram ID @$cleanIdCandidate",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+                        }
+                    }
+
+                    if (!searchError.isNullOrBlank()) {
+                        Text(
+                            text = searchError,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp)
+                        )
+                    }
+
+                    searchedProfile?.let { profile ->
+                        val presence = formatInstagramPresence(profile)
+                        NeonGlassCard(
+                            shape = RoundedCornerShape(18.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 6.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(12.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                ChatgramAvatar(
+                                    emoji = profile.avatarEmoji,
+                                    accentIndex = profile.accentIndex,
+                                    size = 44.dp,
+                                    hasRing = true,
+                                    showOnlineDot = presence.isLiveOnline,
+                                    imageBase64 = profile.avatarImageBase64
+                                )
+                                Spacer(modifier = Modifier.width(12.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = profile.displayName,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                    Text(
+                                        text = "@${profile.handle} · ${presence.label}",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                                Button(
+                                    onClick = {
+                                        onClearLookup()
+                                        searchQuery = ""
+                                        onStartDirectChat(profile.handle)
+                                    },
+                                    modifier = Modifier.height(48.dp)
+                                ) {
+                                    Text("Message")
+                                }
+                            }
+                        }
+                    }
+
+                    // Neon Pill Filter Chips
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState())
+                            .padding(horizontal = 16.dp, vertical = 6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        listOf("All", "Unread", "Pinned", "Direct", "Groups").forEach { filter ->
+                            val isSelected = activeFilter == filter
+                            FilterChip(
+                                selected = isSelected,
+                                onClick = { activeFilter = filter },
+                                shape = RoundedCornerShape(50),
+                                colors = FilterChipDefaults.filterChipColors(
+                                    selectedContainerColor = MaterialTheme.colorScheme.primary,
+                                    selectedLabelColor = MaterialTheme.colorScheme.onPrimary,
+                                    containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.72f)
+                                ),
+                                border = FilterChipDefaults.filterChipBorder(
+                                    enabled = true,
+                                    selected = isSelected,
+                                    borderColor = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)
+                                ),
+                                label = { Text(filter, fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium) }
+                            )
+                        }
+                    }
+
+                    // Chat list
+                    when (chatsState) {
+                        is UiState.Loading -> {
+                            Box(
+                                modifier = Modifier.fillMaxSize(),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                CircularProgressIndicator()
+                            }
+                        }
+
+                        is UiState.Error -> {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .padding(24.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = chatsState.message,
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.error
+                                )
+                            }
+                        }
+
+                        is UiState.Success -> {
+                            val lockedRooms = remember(chatsState.data, chatPrefsMap) {
+                                chatsState.data.filter { chatPrefsMap[it.id]?.locked == true }
+                            }
+                            val unlockedFiltered = remember(chatsState.data, chatPrefsMap, searchQuery, activeFilter, currentUserId) {
+                                chatsState.data
+                                    .filter { room ->
+                                        val pref = chatPrefsMap[room.id]
+                                        if (pref?.locked == true) return@filter false
+                                        val unread = room.unreadCounts[currentUserId] ?: 0L
+                                        val matchesFilter = when (activeFilter) {
+                                            "Unread" -> unread > 0L
+                                            "Pinned" -> pref?.pinned == true
+                                            "Direct" -> room.roomType == "direct"
+                                            "Groups" -> room.roomType == "group"
+                                            else -> true
+                                        }
+                                        val resolvedName = resolveChatTitle(room, currentUserId)
+                                        val matchesQuery = searchQuery.isBlank() ||
+                                            resolvedName.contains(searchQuery, ignoreCase = true) ||
+                                            room.lastMessageText.contains(searchQuery, ignoreCase = true) ||
+                                            room.participantHandles.values.any { it.contains(cleanIdCandidate, ignoreCase = true) }
+                                        matchesFilter && matchesQuery
+                                    }
+                                    .sortedByDescending { room ->
+                                        if (chatPrefsMap[room.id]?.pinned == true) 1 else 0
+                                    }
+                            }
+
+                            if (unlockedFiltered.isEmpty() && lockedRooms.isEmpty()) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .padding(28.dp),
+                                    horizontalAlignment = Alignment.CenterHorizontally,
+                                    verticalArrangement = Arrangement.Center
+                                ) {
+                                    Image(
+                                        painter = painterResource(id = R.drawable.img_empty_chats_1797752911614),
+                                        contentDescription = "No chats yet",
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier
+                                            .size(170.dp)
+                                            .clip(RoundedCornerShape(24.dp))
+                                    )
+                                    Spacer(modifier = Modifier.height(16.dp))
+                                    Text(
+                                        text = stringResource(R.string.empty_chats_title),
+                                        style = MaterialTheme.typography.titleLarge
+                                    )
+                                    Spacer(modifier = Modifier.height(6.dp))
+                                    Text(
+                                        text = stringResource(R.string.empty_chats_body),
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    Spacer(modifier = Modifier.height(16.dp))
+                                    Button(onClick = onOpenNewChatSheet) {
+                                        Text(stringResource(R.string.new_chat))
+                                    }
+                                }
+                            } else {
+                                LazyColumn(
+                                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
+                                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                                    modifier = Modifier.fillMaxSize()
+                                ) {
+                                    if (lockedRooms.isNotEmpty() && searchQuery.isBlank()) {
+                                        item(key = "locked_chats_folder") {
+                                            NeonGlassCard(
+                                                onClick = {
+                                                    if (lockedChatsUnlocked) onLockLockedFolder()
+                                                    else onRequestUnlockLockedChats()
+                                                },
+                                                shape = RoundedCornerShape(18.dp),
                                                 modifier = Modifier
                                                     .fillMaxWidth()
-                                                    .padding(horizontal = 16.dp, vertical = 12.dp),
-                                                verticalAlignment = Alignment.CenterVertically,
-                                                horizontalArrangement = Arrangement.SpaceBetween
+                                                    .testTag("locked_chats_folder_row")
                                             ) {
                                                 Row(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .padding(horizontal = 16.dp, vertical = 12.dp),
                                                     verticalAlignment = Alignment.CenterVertically,
-                                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                                    horizontalArrangement = Arrangement.SpaceBetween
                                                 ) {
-                                                    Surface(
-                                                        shape = CircleShape,
-                                                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
-                                                        modifier = Modifier.size(38.dp)
+                                                    Row(
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                        horizontalArrangement = Arrangement.spacedBy(12.dp)
                                                     ) {
-                                                        Box(contentAlignment = Alignment.Center) {
-                                                            Icon(
-                                                                imageVector = if (lockedChatsUnlocked) Icons.Filled.LockOpen else Icons.Filled.Lock,
-                                                                contentDescription = "Locked chats",
-                                                                tint = MaterialTheme.colorScheme.primary,
-                                                                modifier = Modifier.size(20.dp)
+                                                        Surface(
+                                                            shape = CircleShape,
+                                                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.18f),
+                                                            modifier = Modifier.size(38.dp)
+                                                        ) {
+                                                            Box(contentAlignment = Alignment.Center) {
+                                                                Icon(
+                                                                    imageVector = if (lockedChatsUnlocked) Icons.Filled.LockOpen else Icons.Filled.Lock,
+                                                                    contentDescription = "Locked chats",
+                                                                    tint = MaterialTheme.colorScheme.primary,
+                                                                    modifier = Modifier.size(20.dp)
+                                                                )
+                                                            }
+                                                        }
+                                                        Column {
+                                                            Text(
+                                                                text = "Locked Chats (${lockedRooms.size})",
+                                                                style = MaterialTheme.typography.titleSmall,
+                                                                fontWeight = FontWeight.Bold
+                                                            )
+                                                            Text(
+                                                                text = if (lockedChatsUnlocked) "Tap to hide folder"
+                                                                else "Tap to unlock with PIN or Biometric",
+                                                                style = MaterialTheme.typography.bodySmall,
+                                                                color = MaterialTheme.colorScheme.onSurfaceVariant
                                                             )
                                                         }
                                                     }
-                                                    Column {
-                                                        Text(
-                                                            text = "Locked Chats (${lockedRooms.size})",
-                                                            style = MaterialTheme.typography.titleSmall,
-                                                            fontWeight = FontWeight.Bold
-                                                        )
-                                                        Text(
-                                                            text = if (lockedChatsUnlocked) "Tap to hide folder"
-                                                            else "Tap to unlock with PIN or Biometric",
-                                                            style = MaterialTheme.typography.bodySmall,
-                                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                                        )
-                                                    }
+                                                    Text(
+                                                        text = if (lockedChatsUnlocked) "Hide" else "Open",
+                                                        style = MaterialTheme.typography.labelLarge,
+                                                        color = MaterialTheme.colorScheme.primary,
+                                                        fontWeight = FontWeight.SemiBold
+                                                    )
                                                 }
-                                                Text(
-                                                    text = if (lockedChatsUnlocked) "Hide" else "Open",
-                                                    style = MaterialTheme.typography.labelLarge,
-                                                    color = MaterialTheme.colorScheme.primary,
-                                                    fontWeight = FontWeight.SemiBold
+                                            }
+                                        }
+
+                                        if (lockedChatsUnlocked) {
+                                            items(lockedRooms, key = { "locked_${it.id}" }) { room ->
+                                                val pref = chatPrefsMap[room.id]
+                                                val peerId = if (room.roomType == "direct" && room.participantIds.size == 2) {
+                                                    room.participantIds.firstOrNull { it != currentUserId }
+                                                } else null
+                                                val isBlocked = peerId != null && peerId in blockedIds
+
+                                                ChatRoomCard(
+                                                    room = room,
+                                                    currentUserId = currentUserId,
+                                                    isPinned = pref?.pinned == true,
+                                                    isMuted = pref?.muted == true,
+                                                    isLocked = true,
+                                                    isBlocked = isBlocked,
+                                                    unreadCount = room.unreadCounts[currentUserId] ?: 0L,
+                                                    onClick = { onOpenChat(room.id) },
+                                                    onTogglePin = { onTogglePin(room.id, !(pref?.pinned ?: false)) },
+                                                    onToggleMute = { onToggleMute(room.id, !(pref?.muted ?: false)) },
+                                                    onDeleteRequest = { roomPendingDelete = room }
                                                 )
                                             }
                                         }
                                     }
 
-                                    if (lockedChatsUnlocked) {
-                                        items(lockedRooms, key = { "locked_${it.id}" }) { room ->
-                                            val pref = chatPrefsMap[room.id]
-                                            val peerId = if (room.roomType == "direct" && room.participantIds.size == 2) {
-                                                room.participantIds.firstOrNull { it != currentUserId }
-                                            } else null
-                                            val isBlocked = peerId != null && peerId in blockedIds
+                                    items(unlockedFiltered, key = { it.id }) { room ->
+                                        val pref = chatPrefsMap[room.id]
+                                        val peerId = if (room.roomType == "direct" && room.participantIds.size == 2) {
+                                            room.participantIds.firstOrNull { it != currentUserId }
+                                        } else null
+                                        val isBlocked = peerId != null && peerId in blockedIds
 
-                                            ChatRoomCard(
-                                                room = room,
-                                                currentUserId = currentUserId,
-                                                isPinned = pref?.pinned == true,
-                                                isMuted = pref?.muted == true,
-                                                isLocked = true,
-                                                isBlocked = isBlocked,
-                                                unreadCount = room.unreadCounts[currentUserId] ?: 0L,
-                                                onClick = { onOpenChat(room.id) },
-                                                onTogglePin = { onTogglePin(room.id, !(pref?.pinned ?: false)) },
-                                                onToggleMute = { onToggleMute(room.id, !(pref?.muted ?: false)) },
-                                                onDeleteRequest = { roomPendingDelete = room }
-                                            )
-                                        }
+                                        ChatRoomCard(
+                                            room = room,
+                                            currentUserId = currentUserId,
+                                            isPinned = pref?.pinned == true,
+                                            isMuted = pref?.muted == true,
+                                            isLocked = false,
+                                            isBlocked = isBlocked,
+                                            unreadCount = room.unreadCounts[currentUserId] ?: 0L,
+                                            onClick = { onOpenChat(room.id) },
+                                            onTogglePin = { onTogglePin(room.id, !(pref?.pinned ?: false)) },
+                                            onToggleMute = { onToggleMute(room.id, !(pref?.muted ?: false)) },
+                                            onDeleteRequest = { roomPendingDelete = room }
+                                        )
                                     }
+                                    item { Spacer(modifier = Modifier.height(78.dp)) }
                                 }
-
-                                items(unlockedFiltered, key = { it.id }) { room ->
-                                    val pref = chatPrefsMap[room.id]
-                                    val peerId = if (room.roomType == "direct" && room.participantIds.size == 2) {
-                                        room.participantIds.firstOrNull { it != currentUserId }
-                                    } else null
-                                    val isBlocked = peerId != null && peerId in blockedIds
-
-                                    ChatRoomCard(
-                                        room = room,
-                                        currentUserId = currentUserId,
-                                        isPinned = pref?.pinned == true,
-                                        isMuted = pref?.muted == true,
-                                        isLocked = false,
-                                        isBlocked = isBlocked,
-                                        unreadCount = room.unreadCounts[currentUserId] ?: 0L,
-                                        onClick = { onOpenChat(room.id) },
-                                        onTogglePin = { onTogglePin(room.id, !(pref?.pinned ?: false)) },
-                                        onToggleMute = { onToggleMute(room.id, !(pref?.muted ?: false)) },
-                                        onDeleteRequest = { roomPendingDelete = room }
-                                    )
-                                }
-                                item { Spacer(modifier = Modifier.height(72.dp)) }
                             }
                         }
                     }
@@ -768,11 +868,10 @@ private fun ChatRoomCard(
         }
     }
 
-    Surface(
+    NeonGlassCard(
         onClick = onClick,
-        shape = RoundedCornerShape(20.dp),
-        color = MaterialTheme.colorScheme.surface,
-        tonalElevation = if (isPinned) 3.dp else 1.dp,
+        shape = RoundedCornerShape(22.dp),
+        highlightBorder = isPinned || unreadCount > 0L,
         modifier = Modifier
             .fillMaxWidth()
             .testTag("chat_room_card_${room.id}")
@@ -781,7 +880,12 @@ private fun ChatRoomCard(
             modifier = Modifier.padding(start = 14.dp, end = 4.dp, top = 12.dp, bottom = 12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            ChatgramAvatar(emoji = avatarEmoji, accentIndex = accent, size = 50.dp)
+            ChatgramAvatar(
+                emoji = avatarEmoji,
+                accentIndex = accent,
+                size = 50.dp,
+                hasRing = true
+            )
             Spacer(modifier = Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Row(
@@ -806,7 +910,7 @@ private fun ChatRoomCard(
                         Text(
                             text = displayTitle,
                             style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.SemiBold,
+                            fontWeight = FontWeight.Bold,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )

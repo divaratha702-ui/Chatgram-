@@ -49,6 +49,7 @@ import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -221,6 +222,8 @@ fun ProfileScreen(
         modifier = Modifier.fillMaxSize(),
         contentAlignment = Alignment.TopCenter
     ) {
+        ChatgramAuroraBackdrop()
+
         Column(
             modifier = Modifier
                 .widthIn(max = 640.dp)
@@ -233,27 +236,26 @@ fun ProfileScreen(
                 ProfileSubPage.MAIN -> {
                     Text(
                         text = stringResource(R.string.tab_profile),
-                        style = MaterialTheme.typography.headlineMedium
+                        style = MaterialTheme.typography.headlineMedium,
+                        fontWeight = FontWeight.Bold
                     )
 
-                    // Clean Profile Card: ONLY Profile Picture + Display Name (email, @id, status hidden on main profile)
-                    Surface(
+                    // Neon Glass Hero Card: ONLY Profile Photo + Display Name + gradient Edit Profile pill button
+                    NeonGlassCard(
                         shape = RoundedCornerShape(26.dp),
-                        color = MaterialTheme.colorScheme.surface,
-                        tonalElevation = 2.dp,
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(vertical = 28.dp, horizontal = 20.dp),
+                                .padding(vertical = 24.dp, horizontal = 20.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.spacedBy(14.dp)
                         ) {
                             ChatgramAvatar(
                                 emoji = avatarEmoji,
                                 accentIndex = accentIndex,
-                                size = 96.dp,
+                                size = 94.dp,
                                 hasRing = true,
                                 showOnlineDot = false,
                                 imageBase64 = avatarImageBase64
@@ -265,33 +267,78 @@ fun ProfileScreen(
                                 textAlign = TextAlign.Center,
                                 modifier = Modifier.testTag("profile_main_name")
                             )
+
+                            Surface(
+                                onClick = { subPage = ProfileSubPage.EDIT_PROFILE },
+                                shape = RoundedCornerShape(50),
+                                color = Color.Transparent,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(48.dp)
+                                    .testTag("open_edit_profile_button")
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .clip(RoundedCornerShape(50))
+                                        .background(
+                                            Brush.horizontalGradient(
+                                                listOf(
+                                                    MaterialTheme.colorScheme.primary,
+                                                    MaterialTheme.colorScheme.tertiary
+                                                )
+                                            )
+                                        ),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.Edit,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.onPrimary,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                        Text(
+                                            text = "Edit Profile",
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.Bold,
+                                            color = MaterialTheme.colorScheme.onPrimary
+                                        )
+                                    }
+                                }
+                            }
                         }
                     }
 
-                    // Settings Navigation Cards
-                    ProfileSettingsRowCard(
-                        icon = Icons.Filled.Edit,
-                        title = "Edit Profile",
-                        subtitle = "Photo, display name, @id, status & bio",
-                        tag = "open_edit_profile_button",
-                        onClick = { subPage = ProfileSubPage.EDIT_PROFILE }
-                    )
-
-                    ProfileSettingsRowCard(
-                        icon = Icons.Filled.Palette,
-                        title = "Theme & Appearance",
-                        subtitle = "${if (darkThemeEnabled) "Black Mode" else "White Mode"} · ${activePreset.label}",
-                        tag = "open_theme_settings_button",
-                        onClick = { subPage = ProfileSubPage.THEME }
-                    )
-
-                    ProfileSettingsRowCard(
-                        icon = Icons.Filled.Shield,
-                        title = "Privacy & Security",
-                        subtitle = "App Lock PIN, biometrics, alerts & blocked contacts",
-                        tag = "open_privacy_settings_button",
-                        onClick = { subPage = ProfileSubPage.PRIVACY }
-                    )
+                    // Grouped Neon Glass Settings Card matching mockup menu rows
+                    NeonGlassCard(
+                        shape = RoundedCornerShape(24.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            ProfileGroupedRow(
+                                icon = Icons.Filled.Palette,
+                                title = "Theme & Appearance",
+                                subtitle = "${if (darkThemeEnabled) "Black Mode" else "White Mode"} · ${activePreset.label}",
+                                tag = "open_theme_settings_button",
+                                onClick = { subPage = ProfileSubPage.THEME }
+                            )
+                            HorizontalDivider(
+                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+                                modifier = Modifier.padding(horizontal = 16.dp)
+                            )
+                            ProfileGroupedRow(
+                                icon = Icons.Filled.Shield,
+                                title = "Privacy & Security",
+                                subtitle = "App Lock PIN, biometrics, alerts & blocked contacts",
+                                tag = "open_privacy_settings_button",
+                                onClick = { subPage = ProfileSubPage.PRIVACY }
+                            )
+                        }
+                    }
 
                     Spacer(modifier = Modifier.height(4.dp))
 
@@ -300,6 +347,7 @@ fun ProfileScreen(
                             signOut(credentialManager = credentialManager, scope = scope)
                         },
                         shape = RoundedCornerShape(18.dp),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.55f)),
                         colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
                         modifier = Modifier
                             .fillMaxWidth()
@@ -318,10 +366,8 @@ fun ProfileScreen(
                         onBack = { subPage = ProfileSubPage.MAIN }
                     )
 
-                    Surface(
+                    NeonGlassCard(
                         shape = RoundedCornerShape(24.dp),
-                        color = MaterialTheme.colorScheme.surface,
-                        tonalElevation = 2.dp,
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Column(
@@ -367,10 +413,8 @@ fun ProfileScreen(
                         }
                     }
 
-                    Surface(
+                    NeonGlassCard(
                         shape = RoundedCornerShape(22.dp),
-                        color = MaterialTheme.colorScheme.surface,
-                        tonalElevation = 1.dp,
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Column(
@@ -516,10 +560,8 @@ fun ProfileScreen(
                         onBack = { subPage = ProfileSubPage.MAIN }
                     )
 
-                    Surface(
+                    NeonGlassCard(
                         shape = RoundedCornerShape(22.dp),
-                        color = MaterialTheme.colorScheme.surface,
-                        tonalElevation = 1.dp,
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Column(
@@ -557,10 +599,8 @@ fun ProfileScreen(
                         }
                     }
 
-                    Surface(
+                    NeonGlassCard(
                         shape = RoundedCornerShape(22.dp),
-                        color = MaterialTheme.colorScheme.surface,
-                        tonalElevation = 1.dp,
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Column(
@@ -623,10 +663,8 @@ fun ProfileScreen(
                         onBack = { subPage = ProfileSubPage.MAIN }
                     )
 
-                    Surface(
+                    NeonGlassCard(
                         shape = RoundedCornerShape(18.dp),
-                        color = MaterialTheme.colorScheme.surface,
-                        tonalElevation = 1.dp,
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Row(
@@ -668,10 +706,8 @@ fun ProfileScreen(
                         }
                     }
 
-                    Surface(
+                    NeonGlassCard(
                         shape = RoundedCornerShape(22.dp),
-                        color = MaterialTheme.colorScheme.surface,
-                        tonalElevation = 1.dp,
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Column(
@@ -760,10 +796,8 @@ fun ProfileScreen(
                     }
 
                     if (blockedIds.isNotEmpty()) {
-                        Surface(
+                        NeonGlassCard(
                             shape = RoundedCornerShape(22.dp),
-                            color = MaterialTheme.colorScheme.surface,
-                            tonalElevation = 1.dp,
                             modifier = Modifier.fillMaxWidth()
                         ) {
                             Column(
@@ -830,55 +864,50 @@ private fun SubPageHeader(
 }
 
 @Composable
-private fun ProfileSettingsRowCard(
+private fun ProfileGroupedRow(
     icon: ImageVector,
     title: String,
     subtitle: String,
     tag: String,
     onClick: () -> Unit
 ) {
-    Surface(
-        onClick = onClick,
-        shape = RoundedCornerShape(20.dp),
-        color = MaterialTheme.colorScheme.surface,
-        tonalElevation = 1.dp,
+    Row(
         modifier = Modifier
             .fillMaxWidth()
-            .testTag(tag)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 14.dp)
+            .testTag(tag),
+        verticalAlignment = Alignment.CenterVertically
     ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
-            verticalAlignment = Alignment.CenterVertically
+        Surface(
+            shape = CircleShape,
+            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
+            modifier = Modifier.size(40.dp)
         ) {
-            Surface(
-                shape = CircleShape,
-                color = MaterialTheme.colorScheme.primaryContainer,
-                modifier = Modifier.size(42.dp)
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(
-                        imageVector = icon,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
-            }
-            Spacer(modifier = Modifier.width(14.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Text(text = title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
-                Text(
-                    text = subtitle,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+            Box(contentAlignment = Alignment.Center) {
+                Icon(
+                    imageVector = icon,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(20.dp)
                 )
             }
-            Icon(
-                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant
+        }
+        Spacer(modifier = Modifier.width(14.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(text = title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
+        Icon(
+            imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+            contentDescription = null,
+            tint = MaterialTheme.colorScheme.onSurfaceVariant
+        )
     }
 }
 

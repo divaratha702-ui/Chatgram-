@@ -8,11 +8,15 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
@@ -26,14 +30,18 @@ import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.PersonOutline
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
+import androidx.compose.material3.NavigationRailItemDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -500,53 +508,84 @@ private fun ChatgramApprovedContent(
             contentWindowInsets = WindowInsets(0, 0, 0, 0),
             bottomBar = {
                 if (showTopLevelNav && !useRail) {
-                    NavigationBar(windowInsets = WindowInsets.navigationBars) {
-                        NavigationBarItem(
-                            selected = currentRoute == ROUTE_CHATS,
-                            onClick = { navigateTopLevel(ROUTE_CHATS) },
-                            icon = {
-                                Icon(
-                                    imageVector = if (currentRoute == ROUTE_CHATS) Icons.Filled.ChatBubble else Icons.Outlined.ChatBubbleOutline,
-                                    contentDescription = stringResource(R.string.tab_chats)
+                    val navItemColors = NavigationBarItemDefaults.colors(
+                        selectedIconColor = MaterialTheme.colorScheme.primary,
+                        selectedTextColor = MaterialTheme.colorScheme.primary,
+                        indicatorColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.2f),
+                        unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                        unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Column(modifier = Modifier.fillMaxWidth()) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(1.dp)
+                                .background(
+                                    Brush.horizontalGradient(
+                                        colors = listOf(
+                                            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f),
+                                            MaterialTheme.colorScheme.primary.copy(alpha = 0.45f),
+                                            MaterialTheme.colorScheme.tertiary.copy(alpha = 0.45f),
+                                            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
+                                        )
+                                    )
                                 )
-                            },
-                            label = { Text(stringResource(R.string.tab_chats)) }
                         )
-                        NavigationBarItem(
-                            selected = currentRoute == ROUTE_CALLS,
-                            onClick = { navigateTopLevel(ROUTE_CALLS) },
-                            icon = {
-                                Icon(
-                                    imageVector = if (currentRoute == ROUTE_CALLS) Icons.Filled.Call else Icons.Outlined.Call,
-                                    contentDescription = stringResource(R.string.tab_calls)
-                                )
-                            },
-                            label = { Text(stringResource(R.string.tab_calls)) }
-                        )
-                        if (isAdmin) {
+                        NavigationBar(
+                            containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
+                            windowInsets = WindowInsets.navigationBars
+                        ) {
                             NavigationBarItem(
-                                selected = currentRoute == ROUTE_ADMIN,
-                                onClick = { navigateTopLevel(ROUTE_ADMIN) },
+                                selected = currentRoute == ROUTE_CHATS,
+                                onClick = { navigateTopLevel(ROUTE_CHATS) },
+                                colors = navItemColors,
                                 icon = {
                                     Icon(
-                                        imageVector = if (currentRoute == ROUTE_ADMIN) Icons.Filled.AdminPanelSettings else Icons.Outlined.AdminPanelSettings,
-                                        contentDescription = "Admin"
+                                        imageVector = if (currentRoute == ROUTE_CHATS) Icons.Filled.ChatBubble else Icons.Outlined.ChatBubbleOutline,
+                                        contentDescription = stringResource(R.string.tab_chats)
                                     )
                                 },
-                                label = { Text("Admin") }
+                                label = { Text(stringResource(R.string.tab_chats)) }
+                            )
+                            NavigationBarItem(
+                                selected = currentRoute == ROUTE_CALLS,
+                                onClick = { navigateTopLevel(ROUTE_CALLS) },
+                                colors = navItemColors,
+                                icon = {
+                                    Icon(
+                                        imageVector = if (currentRoute == ROUTE_CALLS) Icons.Filled.Call else Icons.Outlined.Call,
+                                        contentDescription = stringResource(R.string.tab_calls)
+                                    )
+                                },
+                                label = { Text(stringResource(R.string.tab_calls)) }
+                            )
+                            if (isAdmin) {
+                                NavigationBarItem(
+                                    selected = currentRoute == ROUTE_ADMIN,
+                                    onClick = { navigateTopLevel(ROUTE_ADMIN) },
+                                    colors = navItemColors,
+                                    icon = {
+                                        Icon(
+                                            imageVector = if (currentRoute == ROUTE_ADMIN) Icons.Filled.AdminPanelSettings else Icons.Outlined.AdminPanelSettings,
+                                            contentDescription = "Admin"
+                                        )
+                                    },
+                                    label = { Text("Admin") }
+                                )
+                            }
+                            NavigationBarItem(
+                                selected = currentRoute == ROUTE_PROFILE,
+                                onClick = { navigateTopLevel(ROUTE_PROFILE) },
+                                colors = navItemColors,
+                                icon = {
+                                    Icon(
+                                        imageVector = if (currentRoute == ROUTE_PROFILE) Icons.Filled.Person else Icons.Outlined.PersonOutline,
+                                        contentDescription = stringResource(R.string.tab_profile)
+                                    )
+                                },
+                                label = { Text(stringResource(R.string.tab_profile)) }
                             )
                         }
-                        NavigationBarItem(
-                            selected = currentRoute == ROUTE_PROFILE,
-                            onClick = { navigateTopLevel(ROUTE_PROFILE) },
-                            icon = {
-                                Icon(
-                                    imageVector = if (currentRoute == ROUTE_PROFILE) Icons.Filled.Person else Icons.Outlined.PersonOutline,
-                                    contentDescription = stringResource(R.string.tab_profile)
-                                )
-                            },
-                            label = { Text(stringResource(R.string.tab_profile)) }
-                        )
                     }
                 }
             }
@@ -557,10 +596,20 @@ private fun ChatgramApprovedContent(
                     .padding(innerPadding)
             ) {
                 if (showTopLevelNav && useRail) {
-                    NavigationRail {
+                    val railItemColors = NavigationRailItemDefaults.colors(
+                        selectedIconColor = MaterialTheme.colorScheme.primary,
+                        selectedTextColor = MaterialTheme.colorScheme.primary,
+                        indicatorColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.2f),
+                        unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                        unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    NavigationRail(
+                        containerColor = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f)
+                    ) {
                         NavigationRailItem(
                             selected = currentRoute == ROUTE_CHATS,
                             onClick = { navigateTopLevel(ROUTE_CHATS) },
+                            colors = railItemColors,
                             icon = {
                                 Icon(
                                     imageVector = if (currentRoute == ROUTE_CHATS) Icons.Filled.ChatBubble else Icons.Outlined.ChatBubbleOutline,
@@ -572,6 +621,7 @@ private fun ChatgramApprovedContent(
                         NavigationRailItem(
                             selected = currentRoute == ROUTE_CALLS,
                             onClick = { navigateTopLevel(ROUTE_CALLS) },
+                            colors = railItemColors,
                             icon = {
                                 Icon(
                                     imageVector = if (currentRoute == ROUTE_CALLS) Icons.Filled.Call else Icons.Outlined.Call,
@@ -584,6 +634,7 @@ private fun ChatgramApprovedContent(
                             NavigationRailItem(
                                 selected = currentRoute == ROUTE_ADMIN,
                                 onClick = { navigateTopLevel(ROUTE_ADMIN) },
+                                colors = railItemColors,
                                 icon = {
                                     Icon(
                                         imageVector = if (currentRoute == ROUTE_ADMIN) Icons.Filled.AdminPanelSettings else Icons.Outlined.AdminPanelSettings,
@@ -596,6 +647,7 @@ private fun ChatgramApprovedContent(
                         NavigationRailItem(
                             selected = currentRoute == ROUTE_PROFILE,
                             onClick = { navigateTopLevel(ROUTE_PROFILE) },
+                            colors = railItemColors,
                             icon = {
                                 Icon(
                                     imageVector = if (currentRoute == ROUTE_PROFILE) Icons.Filled.Person else Icons.Outlined.PersonOutline,
