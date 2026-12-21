@@ -951,6 +951,28 @@ class ChatgramViewModel(
         }
     }
 
+    fun deleteCallRecord(callId: String) {
+        viewModelScope.launch {
+            repository.deleteCallRecord(callId)
+                .onSuccess { _events.tryEmit("Call log deleted") }
+                .onFailure { _events.tryEmit(it.localizedMessage ?: "Could not delete call log") }
+        }
+    }
+
+    fun clearCallHistory(calls: List<CallSession>) {
+        val removableIds = calls
+            .filter { it.status != "ringing" && it.status != "active" }
+            .map { it.id }
+        if (removableIds.isEmpty()) return
+        viewModelScope.launch {
+            _isBusy.value = true
+            repository.deleteCallRecords(removableIds)
+                .onSuccess { _events.tryEmit("Call history cleared") }
+                .onFailure { _events.tryEmit(it.localizedMessage ?: "Could not clear call history") }
+            _isBusy.value = false
+        }
+    }
+
     private fun unwrapFirestoreOrRethrow(error: Throwable, tagContext: String): Throwable {
         val firestoreError = generateSequence(error) { it.cause }
             .filterIsInstance<FirebaseFirestoreException>()

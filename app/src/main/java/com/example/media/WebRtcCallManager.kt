@@ -8,6 +8,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import org.webrtc.AudioSource
 import org.webrtc.AudioTrack
 import org.webrtc.Camera2Enumerator
+import org.webrtc.CameraVideoCapturer
 import org.webrtc.DataChannel
 import org.webrtc.DefaultVideoDecoderFactory
 import org.webrtc.DefaultVideoEncoderFactory
@@ -17,6 +18,7 @@ import org.webrtc.MediaConstraints
 import org.webrtc.MediaStream
 import org.webrtc.PeerConnection
 import org.webrtc.PeerConnectionFactory
+import org.webrtc.RendererCommon
 import org.webrtc.RtpReceiver
 import org.webrtc.SdpObserver
 import org.webrtc.SessionDescription
@@ -165,6 +167,7 @@ class WebRtcCallManager(
         runCatching {
             val ctx = eglBase?.eglBaseContext ?: return
             renderer.init(ctx, null)
+            renderer.setScalingType(RendererCommon.ScalingType.SCALE_ASPECT_FILL)
             renderer.setMirror(true)
             renderer.setZOrderMediaOverlay(true)
             localVideoTrack?.addSink(renderer)
@@ -176,12 +179,24 @@ class WebRtcCallManager(
         runCatching {
             val ctx = eglBase?.eglBaseContext ?: return
             renderer.init(ctx, null)
+            renderer.setScalingType(RendererCommon.ScalingType.SCALE_ASPECT_FILL)
+            renderer.setEnableHardwareScaler(true)
             remoteVideoTrack?.addSink(renderer)
         }
     }
 
     fun setAudioMuted(muted: Boolean) {
         localAudioTrack?.setEnabled(!muted)
+    }
+
+    fun setVideoEnabled(enabled: Boolean) {
+        localVideoTrack?.setEnabled(enabled)
+    }
+
+    fun switchCamera() {
+        runCatching {
+            (videoCapturer as? CameraVideoCapturer)?.switchCamera(null)
+        }
     }
 
     fun createAndSendOffer() {

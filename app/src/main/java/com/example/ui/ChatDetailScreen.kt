@@ -457,31 +457,18 @@ fun ChatDetailScreen(
                                 overflow = TextOverflow.Ellipsis
                             )
                             if (subtitle.isNotBlank()) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
-                                ) {
-                                    if (showLiveDot) {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(8.dp)
-                                                .clip(CircleShape)
-                                                .background(OnlineGreen)
-                                        )
-                                    }
-                                    Text(
-                                        text = subtitle,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = when {
-                                            activeTypers.isNotEmpty() -> MaterialTheme.colorScheme.primary
-                                            isPeerBlocked -> MaterialTheme.colorScheme.error
-                                            presence?.isLiveOnline == true -> OnlineGreen
-                                            else -> MaterialTheme.colorScheme.onSurfaceVariant
-                                        },
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
+                                Text(
+                                    text = subtitle,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = when {
+                                        activeTypers.isNotEmpty() -> MaterialTheme.colorScheme.primary
+                                        isPeerBlocked -> MaterialTheme.colorScheme.error
+                                        presence?.isLiveOnline == true -> OnlineGreen
+                                        else -> MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
                             }
                         }
                     }

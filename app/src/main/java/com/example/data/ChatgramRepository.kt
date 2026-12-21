@@ -1921,6 +1921,52 @@ class ChatgramRepository(
         )
     }
 
+    suspend fun deleteCallRecord(callId: String): Result<Unit> {
+        val uid = auth.currentUser?.uid
+            ?: return Result.failure(IllegalStateException("Not signed in"))
+        val callRef = db.collection("calls").document(callId)
+        return try {
+            val cands = callRef.collection("candidates")
+                .whereArrayContains("participantIds", uid)
+                .get()
+                .await()
+            for (cand in cands.documents) {
+                cand.reference.delete().await()
+            }
+            callRef.delete().await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, callRef.path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun deleteCallRecords(callIds: List<String>): Result<Unit> {
+        val uid = auth.currentUser?.uid
+            ?: return Result.failure(IllegalStateException("Not signed in"))
+        return try {
+            for (callId in callIds.filter { it.isNotBlank() }) {
+                val callRef = db.collection("calls").document(callId)
+                val cands = callRef.collection("candidates")
+                    .whereArrayContains("participantIds", uid)
+                    .get()
+                    .await()
+                for (cand in cands.documents) {
+                    cand.reference.delete().await()
+                }
+                callRef.delete().await()
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.DELETE, "calls")
+            Result.failure(e)
+        }
+    }
+
     fun observeAnnouncements(): Flow<List<BroadcastAnnouncement>> = flow {
         val uid = requireUserId()
         val path = "announcements"

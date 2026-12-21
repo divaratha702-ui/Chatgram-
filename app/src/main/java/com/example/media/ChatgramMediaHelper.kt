@@ -1,6 +1,7 @@
 package com.example.media
 
 import android.Manifest
+import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
@@ -306,6 +307,7 @@ class VoiceNotePlayer(private val context: Context) {
 object ChatgramNotificationHelper {
     private const val CHANNEL_MESSAGES = "chatgram_messages"
     private const val CHANNEL_CALLS = "chatgram_calls"
+    private const val CHANNEL_BACKGROUND_SYNC = "chatgram_background_sync"
 
     fun ensureChannels(context: Context) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -316,6 +318,7 @@ object ChatgramNotificationHelper {
                 NotificationManager.IMPORTANCE_HIGH
             ).apply {
                 description = "Alerts for new Chatgram messages and admin requests"
+                enableVibration(true)
             }
             val callChannel = NotificationChannel(
                 CHANNEL_CALLS,
@@ -323,10 +326,42 @@ object ChatgramNotificationHelper {
                 NotificationManager.IMPORTANCE_HIGH
             ).apply {
                 description = "Incoming Chatgram voice and video calls"
+                enableVibration(true)
+            }
+            val syncChannel = NotificationChannel(
+                CHANNEL_BACKGROUND_SYNC,
+                "Background Message Alerts",
+                NotificationManager.IMPORTANCE_MIN
+            ).apply {
+                description = "Keeps real-time message and call notifications active outside the app"
+                setShowBadge(false)
             }
             nm.createNotificationChannel(msgChannel)
             nm.createNotificationChannel(callChannel)
+            nm.createNotificationChannel(syncChannel)
         }
+    }
+
+    fun buildSyncNotification(context: Context): Notification {
+        ensureChannels(context)
+        val intent = Intent(context, MainActivity::class.java).apply {
+            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+        }
+        val pending = PendingIntent.getActivity(
+            context,
+            8001,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        return NotificationCompat.Builder(context, CHANNEL_BACKGROUND_SYNC)
+            .setSmallIcon(R.mipmap.ic_launcher_round)
+            .setContentTitle("Chatgram")
+            .setContentText("Ready for new messages & calls")
+            .setPriority(NotificationCompat.PRIORITY_MIN)
+            .setOngoing(true)
+            .setSilent(true)
+            .setContentIntent(pending)
+            .build()
     }
 
     fun canPostNotifications(context: Context): Boolean {
@@ -361,7 +396,10 @@ object ChatgramNotificationHelper {
             .setSmallIcon(R.mipmap.ic_launcher_round)
             .setContentTitle(title)
             .setContentText(body)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(body))
             .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setCategory(NotificationCompat.CATEGORY_MESSAGE)
+            .setDefaults(NotificationCompat.DEFAULT_ALL)
             .setAutoCancel(true)
             .setContentIntent(pending)
         try {

@@ -23,14 +23,24 @@ import androidx.compose.material.icons.automirrored.filled.CallMade
 import androidx.compose.material.icons.automirrored.filled.CallMissed
 import androidx.compose.material.icons.automirrored.filled.CallReceived
 import androidx.compose.material.icons.filled.Call
+import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.Videocam
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.testTag
@@ -49,9 +59,16 @@ fun CallsHistoryScreen(
     currentUserId: String,
     callHistoryState: UiState<List<CallSession>>,
     chatsState: UiState<List<ChatRoom>>,
-    onStartCall: (ChatRoom, String) -> Unit
+    onStartCall: (ChatRoom, String) -> Unit,
+    onDeleteCall: (CallSession) -> Unit,
+    onClearAllCalls: (List<CallSession>) -> Unit
 ) {
     val rooms = (chatsState as? UiState.Success)?.data.orEmpty()
+    val allCalls = (callHistoryState as? UiState.Success)?.data.orEmpty()
+    val hasRemovableCalls = allCalls.any { it.status != "ringing" && it.status != "active" }
+
+    var confirmClearAll by remember { mutableStateOf(false) }
+    var callPendingDelete by remember { mutableStateOf<CallSession?>(null) }
 
     Box(
         modifier = Modifier.fillMaxSize(),
@@ -65,21 +82,37 @@ fun CallsHistoryScreen(
                 .fillMaxSize()
                 .statusBarsPadding()
         ) {
-            Column(
+            Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 14.dp)
+                    .padding(start = 20.dp, end = 12.dp, top = 14.dp, bottom = 14.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(
-                    text = stringResource(R.string.tab_calls),
-                    style = MaterialTheme.typography.headlineMedium,
-                    fontWeight = FontWeight.Bold
-                )
-                Text(
-                    text = "Voice & video calls with your Chatgram contacts",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = stringResource(R.string.tab_calls),
+                        style = MaterialTheme.typography.headlineMedium,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text(
+                        text = "Voice & video calls with your Chatgram contacts",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                if (hasRemovableCalls) {
+                    IconButton(
+                        onClick = { confirmClearAll = true },
+                        modifier = Modifier.testTag("clear_all_calls_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.DeleteSweep,
+                            contentDescription = "Clear call history",
+                            tint = MaterialTheme.colorScheme.error
+                        )
+                    }
+                }
             }
 
             when (callHistoryState) {
@@ -152,6 +185,7 @@ fun CallsHistoryScreen(
                                 val isVideo = call.callType == "video"
                                 val isMissedOrDeclined = call.status == "declined" ||
                                     (call.status == "ended" && call.startedAt == null)
+                                val isOngoingCall = call.status == "ringing" || call.status == "active"
                                 val matchingRoom = rooms.firstOrNull { it.id == call.chatId }
 
                                 val durationLabel = if (call.startedAt != null && call.endedAt != null) {
@@ -178,7 +212,7 @@ fun CallsHistoryScreen(
                                         .testTag("call_history_item_${call.id}")
                                 ) {
                                     Row(
-                                        modifier = Modifier.padding(start = 14.dp, end = 6.dp, top = 12.dp, bottom = 12.dp),
+                                        modifier = Modifier.padding(start = 14.dp, end = 4.dp, top = 12.dp, bottom = 12.dp),
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
                                         ChatgramAvatar(
@@ -240,6 +274,18 @@ fun CallsHistoryScreen(
                                                 )
                                             }
                                         }
+                                        if (!isOngoingCall) {
+                                            IconButton(
+                                                onClick = { callPendingDelete = call },
+                                                modifier = Modifier.testTag("delete_call_${call.id}")
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Filled.DeleteOutline,
+                                                    contentDescription = "Delete call log",
+                                                    tint = MaterialTheme.colorScheme.error
+                                                )
+                                            }
+                                        }
                                     }
                                 }
                             }
@@ -249,5 +295,55 @@ fun CallsHistoryScreen(
                 }
             }
         }
+    }
+
+    callPendingDelete?.let { target ->
+        val peer = if (target.callerId == currentUserId) target.calleeName else target.callerName
+        AlertDialog(
+            onDismissRequest = { callPendingDelete = null },
+            title = { Text("Delete Call Log?") },
+            text = { Text("Remove this call entry with ${peer.ifBlank { "contact" }} from call history?") },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        val toDelete = target
+                        callPendingDelete = null
+                        onDeleteCall(toDelete)
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
+                ) {
+                    Text("Delete")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { callPendingDelete = null }) {
+                    Text("Cancel")
+                }
+            }
+        )
+    }
+
+    if (confirmClearAll) {
+        AlertDialog(
+            onDismissRequest = { confirmClearAll = false },
+            title = { Text("Clear Call History?") },
+            text = { Text("Remove all finished call logs from your call history?") },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        confirmClearAll = false
+                        onClearAllCalls(allCalls)
+                    },
+                    colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)
+                ) {
+                    Text("Clear All")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmClearAll = false }) {
+                    Text("Cancel")
+                }
+            }
+        )
     }
 }

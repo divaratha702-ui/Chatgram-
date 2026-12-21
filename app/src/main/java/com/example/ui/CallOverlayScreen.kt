@@ -1,9 +1,12 @@
 package com.example.ui
 
 import android.Manifest
+import android.app.Activity
 import android.content.Context
+import android.content.ContextWrapper
 import android.content.pm.PackageManager
 import android.media.AudioManager
+import android.view.WindowManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -16,19 +19,25 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.CallEnd
+import androidx.compose.material.icons.filled.Cameraswitch
 import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.MicOff
 import androidx.compose.material.icons.filled.Videocam
+import androidx.compose.material.icons.filled.VideocamOff
 import androidx.compose.material.icons.filled.VolumeUp
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -46,6 +55,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -56,6 +66,12 @@ import com.example.data.IceCandidateRecord
 import com.example.media.WebRtcCallManager
 import kotlinx.coroutines.delay
 import org.webrtc.SurfaceViewRenderer
+
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
+}
 
 @Composable
 fun CallOverlayScreen(
@@ -69,6 +85,8 @@ fun CallOverlayScreen(
     onEndCall: (CallSession, Long, Boolean) -> Unit
 ) {
     val context = LocalContext.current
+    val view = LocalView.current
+    val activity = remember(context) { context.findActivity() }
     val audioManager = remember(context) {
         context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
     }
@@ -80,6 +98,7 @@ fun CallOverlayScreen(
     val peerName = if (isCaller) callSession.calleeName else callSession.callerName
 
     var micMuted by remember(callSession.id) { mutableStateOf(false) }
+    var cameraOff by remember(callSession.id) { mutableStateOf(false) }
     var speakerOn by remember(callSession.id) { mutableStateOf(isVideo) }
     var elapsedSec by remember(callSession.id) { mutableLongStateOf(0L) }
     var hasAudioPermission by remember {
@@ -91,6 +110,17 @@ fun CallOverlayScreen(
         mutableStateOf(
             ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
         )
+    }
+
+    // Keep screen ON during the entire active/ringing call so display never sleeps during video or voice calls
+    DisposableEffect(view, activity) {
+        val prevKeep = view.keepScreenOn
+        view.keepScreenOn = true
+        activity?.window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        onDispose {
+            view.keepScreenOn = prevKeep
+            activity?.window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
     }
 
     val permissionLauncher = rememberLauncherForActivityResult(
@@ -137,7 +167,6 @@ fun CallOverlayScreen(
     var appliedAnswer by remember(callSession.id) { mutableStateOf(false) }
     val appliedIceIds = remember(callSession.id) { mutableSetOf<String>() }
 
-    // Caller creates WebRTC offer as soon as session starts
     LaunchedEffect(webRtcManager, isCaller, callSession.offerSdp) {
         val mgr = webRtcManager ?: return@LaunchedEffect
         if (isCaller && callSession.offerSdp.isBlank() && !sentOffer) {
@@ -146,7 +175,6 @@ fun CallOverlayScreen(
         }
     }
 
-    // Callee applies offer and emits answer once accepted (isActive)
     LaunchedEffect(webRtcManager, isCaller, isActive, callSession.offerSdp) {
         val mgr = webRtcManager ?: return@LaunchedEffect
         if (!isCaller && isActive && callSession.offerSdp.isNotBlank() && !appliedOffer) {
@@ -155,7 +183,6 @@ fun CallOverlayScreen(
         }
     }
 
-    // Caller applies callee's answer once received
     LaunchedEffect(webRtcManager, isCaller, callSession.answerSdp) {
         val mgr = webRtcManager ?: return@LaunchedEffect
         if (isCaller && callSession.answerSdp.isNotBlank() && !appliedAnswer) {
@@ -164,7 +191,6 @@ fun CallOverlayScreen(
         }
     }
 
-    // Trickle remote ICE candidates into PeerConnection
     LaunchedEffect(webRtcManager, iceCandidates.size) {
         val mgr = webRtcManager ?: return@LaunchedEffect
         iceCandidates.forEach { rec ->
@@ -207,169 +233,299 @@ fun CallOverlayScreen(
         else -> callSession.status.replaceFirstChar { it.uppercase() }
     }
 
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(
-                Brush.verticalGradient(
-                    listOf(Color(0xFF140929), Color(0xFF07070F), Color(0xFF1E0B38))
-                )
-            )
-            .safeDrawingPadding()
-            .padding(24.dp)
-    ) {
-        Column(
-            modifier = Modifier.fillMaxSize(),
-            horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.SpaceBetween
+    val showFullscreenVideo = isVideo && isActive && hasCameraPermission && webRtcManager != null
+
+    if (showFullscreenVideo) {
+        // Full-Screen Edge-to-Edge Video Call Layout
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color.Black)
         ) {
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                modifier = Modifier.padding(top = 18.dp)
-            ) {
-                Surface(
-                    shape = CircleShape,
-                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.24f),
-                    modifier = Modifier.size(84.dp)
+            // Remote video fills the entire screen
+            AndroidView(
+                factory = { ctx ->
+                    SurfaceViewRenderer(ctx).also { renderer ->
+                        webRtcManager.attachRemoteRenderer(renderer)
+                    }
+                },
+                modifier = Modifier.fillMaxSize()
+            )
+
+            if (!hasRemoteVideo) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(
+                            Brush.verticalGradient(
+                                listOf(Color(0xFF140929), Color(0xFF07070F), Color(0xFF1E0B38))
+                            )
+                        ),
+                    contentAlignment = Alignment.Center
                 ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(
-                            imageVector = if (isVideo) Icons.Filled.Videocam else Icons.Filled.Call,
-                            contentDescription = null,
-                            tint = Color.White,
-                            modifier = Modifier.size(38.dp)
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        CircularProgressIndicator(color = Color.White, strokeWidth = 3.dp)
+                        Text(
+                            text = "Connecting video with $peerName…",
+                            style = MaterialTheme.typography.titleMedium,
+                            color = Color(0xFFD8CCFF)
                         )
                     }
                 }
-                Spacer(modifier = Modifier.height(14.dp))
-                Text(
-                    text = peerName,
-                    style = MaterialTheme.typography.headlineMedium,
-                    fontWeight = FontWeight.Bold,
-                    color = Color.White
-                )
-                Spacer(modifier = Modifier.height(6.dp))
-                Text(
-                    text = statusLabel,
-                    style = MaterialTheme.typography.titleMedium,
-                    color = Color(0xFFD8CCFF)
-                )
             }
 
-            if (isVideo && isActive && hasCameraPermission && webRtcManager != null) {
-                Box(
+            // Top floating scrim with peer name + timer + camera switch
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .align(Alignment.TopCenter)
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(Color.Black.copy(alpha = 0.72f), Color.Transparent)
+                        )
+                    )
+                    .statusBarsPadding()
+                    .padding(horizontal = 20.dp, vertical = 14.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = peerName,
+                            style = MaterialTheme.typography.titleLarge,
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White
+                        )
+                        Text(
+                            text = statusLabel,
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = Color(0xFFD8CCFF)
+                        )
+                    }
+                    Surface(
+                        shape = CircleShape,
+                        color = Color.White.copy(alpha = 0.18f)
+                    ) {
+                        IconButton(onClick = { webRtcManager.switchCamera() }) {
+                            Icon(
+                                imageVector = Icons.Filled.Cameraswitch,
+                                contentDescription = "Switch camera",
+                                tint = Color.White
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Floating PiP local camera preview
+            if (!cameraOff) {
+                Surface(
+                    shape = RoundedCornerShape(18.dp),
+                    color = Color.Black,
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .height(290.dp)
-                        .clip(RoundedCornerShape(24.dp))
-                        .background(Color.Black)
-                        .border(2.dp, Color.White.copy(alpha = 0.28f), RoundedCornerShape(24.dp))
+                        .align(Alignment.TopEnd)
+                        .statusBarsPadding()
+                        .padding(top = 76.dp, end = 16.dp)
+                        .size(width = 108.dp, height = 154.dp)
+                        .border(1.5.dp, Color.White.copy(alpha = 0.55f), RoundedCornerShape(18.dp))
                 ) {
                     AndroidView(
                         factory = { ctx ->
                             SurfaceViewRenderer(ctx).also { renderer ->
-                                webRtcManager.attachRemoteRenderer(renderer)
+                                webRtcManager.attachLocalRenderer(renderer)
                             }
                         },
                         modifier = Modifier.fillMaxSize()
                     )
-                    if (!hasRemoteVideo) {
-                        Box(
-                            modifier = Modifier.fillMaxSize(),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = "Waiting for peer video…",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = Color(0xFFD8CCFF)
-                            )
+                }
+            }
+
+            // Bottom floating scrim with call controls
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                verticalArrangement = Arrangement.spacedBy(20.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .align(Alignment.BottomCenter)
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(Color.Transparent, Color.Black.copy(alpha = 0.84f))
+                        )
+                    )
+                    .navigationBarsPadding()
+                    .padding(horizontal = 24.dp, vertical = 24.dp)
+            ) {
+                Row(horizontalArrangement = Arrangement.spacedBy(22.dp)) {
+                    CallControlChip(
+                        icon = if (micMuted) Icons.Filled.MicOff else Icons.Filled.Mic,
+                        label = if (micMuted) "Unmute" else "Mute",
+                        active = micMuted,
+                        onClick = {
+                            micMuted = !micMuted
+                            audioManager.isMicrophoneMute = micMuted
+                            webRtcManager.setAudioMuted(micMuted)
                         }
-                    }
-                    Surface(
-                        shape = RoundedCornerShape(14.dp),
-                        color = Color.Black,
-                        modifier = Modifier
-                            .size(width = 96.dp, height = 132.dp)
-                            .align(Alignment.BottomEnd)
-                            .padding(10.dp)
-                            .border(1.dp, Color.White.copy(alpha = 0.5f), RoundedCornerShape(14.dp))
-                    ) {
-                        AndroidView(
-                            factory = { ctx ->
-                                SurfaceViewRenderer(ctx).also { renderer ->
-                                    webRtcManager.attachLocalRenderer(renderer)
-                                }
-                            },
-                            modifier = Modifier.fillMaxSize()
+                    )
+                    CallControlChip(
+                        icon = if (cameraOff) Icons.Filled.VideocamOff else Icons.Filled.Videocam,
+                        label = if (cameraOff) "Cam Off" else "Camera",
+                        active = cameraOff,
+                        onClick = {
+                            cameraOff = !cameraOff
+                            webRtcManager.setVideoEnabled(!cameraOff)
+                        }
+                    )
+                    CallControlChip(
+                        icon = Icons.Filled.VolumeUp,
+                        label = "Speaker",
+                        active = speakerOn,
+                        onClick = {
+                            speakerOn = !speakerOn
+                            @Suppress("DEPRECATION")
+                            audioManager.isSpeakerphoneOn = speakerOn
+                        }
+                    )
+                }
+
+                Surface(
+                    onClick = { onEndCall(callSession, elapsedSec, false) },
+                    shape = CircleShape,
+                    color = Color(0xFFDC2626),
+                    modifier = Modifier.size(72.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            Icons.Filled.CallEnd,
+                            contentDescription = "End Call",
+                            tint = Color.White,
+                            modifier = Modifier.size(32.dp)
                         )
                     }
                 }
             }
-
+        }
+    } else {
+        // Voice call / Ringing screen
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    Brush.verticalGradient(
+                        listOf(Color(0xFF140929), Color(0xFF07070F), Color(0xFF1E0B38))
+                    )
+                )
+                .safeDrawingPadding()
+                .padding(24.dp)
+        ) {
             Column(
+                modifier = Modifier.fillMaxSize(),
                 horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(20.dp),
-                modifier = Modifier.padding(bottom = 16.dp)
+                verticalArrangement = Arrangement.SpaceBetween
             ) {
-                if (!isIncomingRinging) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(24.dp)) {
-                        CallControlChip(
-                            icon = if (micMuted) Icons.Filled.MicOff else Icons.Filled.Mic,
-                            label = if (micMuted) "Unmute" else "Mute",
-                            active = micMuted,
-                            onClick = {
-                                micMuted = !micMuted
-                                audioManager.isMicrophoneMute = micMuted
-                                webRtcManager?.setAudioMuted(micMuted)
-                            }
-                        )
-                        CallControlChip(
-                            icon = Icons.Filled.VolumeUp,
-                            label = "Speaker",
-                            active = speakerOn,
-                            onClick = {
-                                speakerOn = !speakerOn
-                                @Suppress("DEPRECATION")
-                                audioManager.isSpeakerphoneOn = speakerOn
-                            }
-                        )
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    modifier = Modifier.padding(top = 24.dp)
+                ) {
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.24f),
+                        modifier = Modifier.size(92.dp)
+                    ) {
+                        Box(contentAlignment = Alignment.Center) {
+                            Icon(
+                                imageVector = if (isVideo) Icons.Filled.Videocam else Icons.Filled.Call,
+                                contentDescription = null,
+                                tint = Color.White,
+                                modifier = Modifier.size(42.dp)
+                            )
+                        }
                     }
+                    Spacer(modifier = Modifier.height(16.dp))
+                    Text(
+                        text = peerName,
+                        style = MaterialTheme.typography.headlineMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Text(
+                        text = statusLabel,
+                        style = MaterialTheme.typography.titleMedium,
+                        color = Color(0xFFD8CCFF)
+                    )
                 }
 
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(32.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(20.dp),
+                    modifier = Modifier.padding(bottom = 16.dp)
                 ) {
-                    if (isIncomingRinging) {
-                        Surface(
-                            onClick = { onEndCall(callSession, 0L, true) },
-                            shape = CircleShape,
-                            color = Color(0xFFDC2626),
-                            modifier = Modifier.size(68.dp)
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(Icons.Filled.CallEnd, contentDescription = "Decline", tint = Color.White, modifier = Modifier.size(30.dp))
-                            }
+                    if (!isIncomingRinging) {
+                        Row(horizontalArrangement = Arrangement.spacedBy(24.dp)) {
+                            CallControlChip(
+                                icon = if (micMuted) Icons.Filled.MicOff else Icons.Filled.Mic,
+                                label = if (micMuted) "Unmute" else "Mute",
+                                active = micMuted,
+                                onClick = {
+                                    micMuted = !micMuted
+                                    audioManager.isMicrophoneMute = micMuted
+                                    webRtcManager?.setAudioMuted(micMuted)
+                                }
+                            )
+                            CallControlChip(
+                                icon = Icons.Filled.VolumeUp,
+                                label = "Speaker",
+                                active = speakerOn,
+                                onClick = {
+                                    speakerOn = !speakerOn
+                                    @Suppress("DEPRECATION")
+                                    audioManager.isSpeakerphoneOn = speakerOn
+                                }
+                            )
                         }
-                        Surface(
-                            onClick = { onAnswerCall(callSession) },
-                            shape = CircleShape,
-                            color = Color(0xFF16A34A),
-                            modifier = Modifier.size(68.dp)
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(Icons.Filled.Call, contentDescription = "Accept", tint = Color.White, modifier = Modifier.size(30.dp))
+                    }
+
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(32.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        if (isIncomingRinging) {
+                            Surface(
+                                onClick = { onEndCall(callSession, 0L, true) },
+                                shape = CircleShape,
+                                color = Color(0xFFDC2626),
+                                modifier = Modifier.size(68.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(Icons.Filled.CallEnd, contentDescription = "Decline", tint = Color.White, modifier = Modifier.size(30.dp))
+                                }
                             }
-                        }
-                    } else {
-                        Surface(
-                            onClick = { onEndCall(callSession, elapsedSec, false) },
-                            shape = CircleShape,
-                            color = Color(0xFFDC2626),
-                            modifier = Modifier.size(72.dp)
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(Icons.Filled.CallEnd, contentDescription = "End Call", tint = Color.White, modifier = Modifier.size(32.dp))
+                            Surface(
+                                onClick = { onAnswerCall(callSession) },
+                                shape = CircleShape,
+                                color = Color(0xFF16A34A),
+                                modifier = Modifier.size(68.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(Icons.Filled.Call, contentDescription = "Accept", tint = Color.White, modifier = Modifier.size(30.dp))
+                                }
+                            }
+                        } else {
+                            Surface(
+                                onClick = { onEndCall(callSession, elapsedSec, false) },
+                                shape = CircleShape,
+                                color = Color(0xFFDC2626),
+                                modifier = Modifier.size(72.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(Icons.Filled.CallEnd, contentDescription = "End Call", tint = Color.White, modifier = Modifier.size(32.dp))
+                                }
                             }
                         }
                     }

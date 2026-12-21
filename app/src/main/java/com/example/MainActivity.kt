@@ -80,6 +80,7 @@ import com.example.data.ChatPreference
 import com.example.data.ChatgramRepository
 import com.example.data.IceCandidateRecord
 import com.example.data.UiState
+import com.example.media.ChatgramNotificationCoordinator
 import com.example.media.ChatgramNotificationHelper
 import com.example.ui.AdminConsoleScreen
 import com.example.ui.AnnouncementsSheet
@@ -136,6 +137,11 @@ fun AppContent() {
 
     val user = currentUser
     if (user == null) {
+        val ctx = LocalContext.current
+        LaunchedEffect(Unit) {
+            ChatgramNotificationCoordinator.isAppInForeground = false
+            ChatgramNotificationCoordinator.stop(ctx)
+        }
         ChatgramTheme(darkTheme = true, themeColorIndex = 0) {
             AuthScreen(
                 onAuthSuccess = { pending ->
@@ -214,8 +220,14 @@ fun ChatgramMainShell(
     DisposableEffect(lifecycleOwner, currentUserId) {
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
-                Lifecycle.Event.ON_START -> viewModel.onForegroundChanged(true)
-                Lifecycle.Event.ON_STOP -> viewModel.onForegroundChanged(false)
+                Lifecycle.Event.ON_START -> {
+                    ChatgramNotificationCoordinator.isAppInForeground = true
+                    viewModel.onForegroundChanged(true)
+                }
+                Lifecycle.Event.ON_STOP -> {
+                    ChatgramNotificationCoordinator.isAppInForeground = false
+                    viewModel.onForegroundChanged(false)
+                }
                 else -> Unit
             }
         }
@@ -342,6 +354,7 @@ private fun ChatgramApprovedContent(
     ) { granted ->
         if (granted) {
             ChatgramNotificationHelper.ensureChannels(context)
+            ChatgramNotificationCoordinator.startIfAllowed(context)
         }
     }
     var requestedNotificationOnce by remember(currentUserId) { mutableStateOf(false) }
@@ -372,111 +385,25 @@ private fun ChatgramApprovedContent(
     val currentRoute = navBackStackEntry?.destination?.route
     val showTopLevelNav = currentRoute in topLevelRoutes
 
-    var initializedNotifications by remember(currentUserId) { mutableStateOf(false) }
-    val seenChatMessageTimes = remember(currentUserId) { mutableMapOf<String, Long>() }
-    val seenPendingRequests = remember(currentUserId) { mutableSetOf<String>() }
-    var initializedReqAlerts by remember(currentUserId) { mutableStateOf(false) }
-    var lastNotifiedCallId by remember(currentUserId) { mutableStateOf<String?>(null) }
-
-    LaunchedEffect(chatsState, chatPrefsMap, activeChatRoom?.id, currentRoute, account.notificationsEnabled) {
-        val rooms = (chatsState as? UiState.Success)?.data ?: return@LaunchedEffect
-        if (!initializedNotifications) {
-            rooms.forEach { room ->
-                seenChatMessageTimes[room.id] = room.lastMessageAt?.toDate()?.time ?: 0L
-            }
-            initializedNotifications = true
-            return@LaunchedEffect
-        }
-        rooms.forEach { room ->
-            val msgTime = room.lastMessageAt?.toDate()?.time ?: 0L
-            val prevTime = seenChatMessageTimes[room.id] ?: 0L
-            if (msgTime > prevTime) {
-                seenChatMessageTimes[room.id] = msgTime
-                val isMuted = chatPrefsMap[room.id]?.muted == true
-                val isLocked = chatPrefsMap[room.id]?.locked == true
-                val isCurrentOpen = activeChatRoom?.id == room.id && currentRoute == ROUTE_CHAT_DETAIL
-                val isBlockedSender = room.lastMessageSenderId in account.blockedUserIds
-                if (account.notificationsEnabled &&
-                    !isMuted &&
-                    !isCurrentOpen &&
-                    !isBlockedSender &&
-                    room.lastMessageSenderId.isNotBlank() &&
-                    room.lastMessageSenderId != currentUserId
-                ) {
-                    val title = if (isLocked) "Locked Chat" else resolveChatTitle(room, currentUserId)
-                    val body = when {
-                        isLocked -> "New message received"
-                        room.roomType == "group" && room.lastMessageSenderName.isNotBlank() ->
-                            "${room.lastMessageSenderName}: ${room.lastMessageText}"
-                        else -> room.lastMessageText.ifBlank { "New message" }
-                    }
-                    ChatgramNotificationHelper.showMessageNotification(
-                        context = context,
-                        notificationId = room.id.hashCode(),
-                        title = title,
-                        body = body
-                    )
-                }
-            }
-        }
-    }
-
-    LaunchedEffect(accessRequestsState, isAdmin, account.notificationsEnabled) {
-        if (!isAdmin) return@LaunchedEffect
-        val requests = (accessRequestsState as? UiState.Success)?.data ?: return@LaunchedEffect
-        if (!initializedReqAlerts) {
-            requests.filter { it.status == "pending" }.forEach { seenPendingRequests.add(it.id) }
-            initializedReqAlerts = true
-            return@LaunchedEffect
-        }
-        requests.filter { it.status == "pending" && it.id !in seenPendingRequests }.forEach { req ->
-            seenPendingRequests.add(req.id)
-            if (account.notificationsEnabled) {
-                ChatgramNotificationHelper.showMessageNotification(
-                    context = context,
-                    notificationId = req.id.hashCode(),
-                    title = "New Access Request",
-                    body = "${req.displayName} (@${req.handle}) requested access to Chatgram"
-                )
-            }
-        }
-    }
-
-    LaunchedEffect(activeCallSession?.id, activeCallSession?.status, account.notificationsEnabled) {
-        val call = activeCallSession ?: return@LaunchedEffect
-        if (call.status == "ringing" &&
-            call.calleeId == currentUserId &&
-            call.id != lastNotifiedCallId &&
-            account.notificationsEnabled
-        ) {
-            lastNotifiedCallId = call.id
-            ChatgramNotificationHelper.showCallNotification(
-                context = context,
-                callerName = call.callerName,
-                callType = call.callType
-            )
-        }
-    }
-
-    val seenAnnouncementIds = remember(currentUserId) { mutableSetOf<String>() }
-    var initializedAnnouncementAlerts by remember(currentUserId) { mutableStateOf(false) }
-    LaunchedEffect(announcementsState, account.notificationsEnabled) {
-        val items = (announcementsState as? UiState.Success)?.data ?: return@LaunchedEffect
-        if (!initializedAnnouncementAlerts) {
-            items.forEach { seenAnnouncementIds.add(it.id) }
-            initializedAnnouncementAlerts = true
-            return@LaunchedEffect
-        }
-        items.filter { it.id !in seenAnnouncementIds }.forEach { item ->
-            seenAnnouncementIds.add(item.id)
-            if (account.notificationsEnabled && item.authorId != currentUserId) {
-                ChatgramNotificationHelper.showMessageNotification(
-                    context = context,
-                    notificationId = item.id.hashCode(),
-                    title = if (item.priority == "urgent") "URGENT: ${item.title}" else "Announcement: ${item.title}",
-                    body = item.body
-                )
-            }
+    LaunchedEffect(
+        account.notificationsEnabled,
+        account.blockedUserIds,
+        isAdmin,
+        chatPrefsMap,
+        activeChatRoom?.id,
+        currentRoute
+    ) {
+        ChatgramNotificationCoordinator.notificationsEnabled = account.notificationsEnabled
+        ChatgramNotificationCoordinator.isAdmin = isAdmin
+        ChatgramNotificationCoordinator.blockedUserIds = account.blockedUserIds.toSet()
+        ChatgramNotificationCoordinator.mutedChatIds = chatPrefsMap.filterValues { it.muted }.keys
+        ChatgramNotificationCoordinator.lockedChatIds = chatPrefsMap.filterValues { it.locked }.keys
+        ChatgramNotificationCoordinator.activeChatId =
+            if (currentRoute == ROUTE_CHAT_DETAIL) activeChatRoom?.id else null
+        if (account.notificationsEnabled) {
+            ChatgramNotificationCoordinator.startIfAllowed(context)
+        } else {
+            ChatgramNotificationCoordinator.stop(context)
         }
     }
 
@@ -722,7 +649,9 @@ private fun ChatgramApprovedContent(
                             currentUserId = currentUserId,
                             callHistoryState = callHistoryState,
                             chatsState = chatsState,
-                            onStartCall = viewModel::startCall
+                            onStartCall = viewModel::startCall,
+                            onDeleteCall = { call -> viewModel.deleteCallRecord(call.id) },
+                            onClearAllCalls = viewModel::clearCallHistory
                         )
                     }
 
