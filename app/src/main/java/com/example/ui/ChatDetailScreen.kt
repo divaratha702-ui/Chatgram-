@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
@@ -189,6 +190,7 @@ fun ChatDetailScreen(
     var messageSearchQuery by remember { mutableStateOf("") }
     var fullscreenImageBase64 by remember { mutableStateOf<String?>(null) }
     var fullscreenViewOnceMessage by remember { mutableStateOf<ChatMessage?>(null) }
+    var showContactDpDialog by remember { mutableStateOf(false) }
 
     val voiceRecorder = remember(context) { VoiceNoteRecorder(context) }
     val voicePlayer = remember(context) { VoiceNotePlayer(context) }
@@ -411,39 +413,75 @@ fun ChatDetailScreen(
                     }
                 },
                 title = {
-                    Column {
-                        Text(
-                            text = title,
-                            style = MaterialTheme.typography.titleMedium,
-                            fontWeight = FontWeight.SemiBold,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
+                    val isSelfNotes = room != null && room.roomType == "direct" && room.participantIds.size == 1
+                    val dpAccent = peerProfile?.accentIndex
+                        ?: ((room?.id?.hashCode()?.let { if (it < 0) -it else it } ?: 0) % 8).toLong()
+                    val dpEmoji = when {
+                        isSelfNotes -> "📝"
+                        room?.roomType == "group" -> "👥"
+                        else -> peerProfile?.avatarEmoji?.ifBlank { "💬" } ?: "💬"
+                    }
+                    val dpImage = if (isDirectPeer) peerProfile?.avatarImageBase64.orEmpty() else ""
+                    val showLiveDot = presence?.isLiveOnline == true && activeTypers.isEmpty() && !isPeerBlocked
+
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp)
+                            .clip(RoundedCornerShape(12.dp))
+                            .clickable(enabled = room != null) {
+                                when {
+                                    dpImage.isNotBlank() -> fullscreenImageBase64 = dpImage
+                                    room?.roomType == "group" -> onOpenGroupMembers()
+                                    else -> showContactDpDialog = true
+                                }
+                            }
+                            .testTag("chat_header_dp_row")
+                    ) {
+                        ChatgramAvatar(
+                            emoji = dpEmoji,
+                            accentIndex = dpAccent,
+                            size = 36.dp,
+                            hasRing = false,
+                            showOnlineDot = showLiveDot,
+                            imageBase64 = dpImage
                         )
-                        if (subtitle.isNotBlank()) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.spacedBy(5.dp)
-                            ) {
-                                if (presence?.isLiveOnline == true && activeTypers.isEmpty() && !isPeerBlocked) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(8.dp)
-                                            .clip(CircleShape)
-                                            .background(OnlineGreen)
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = title,
+                                style = MaterialTheme.typography.titleMedium,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                            if (subtitle.isNotBlank()) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                ) {
+                                    if (showLiveDot) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(8.dp)
+                                                .clip(CircleShape)
+                                                .background(OnlineGreen)
+                                        )
+                                    }
+                                    Text(
+                                        text = subtitle,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = when {
+                                            activeTypers.isNotEmpty() -> MaterialTheme.colorScheme.primary
+                                            isPeerBlocked -> MaterialTheme.colorScheme.error
+                                            presence?.isLiveOnline == true -> OnlineGreen
+                                            else -> MaterialTheme.colorScheme.onSurfaceVariant
+                                        },
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
                                     )
                                 }
-                                Text(
-                                    text = subtitle,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = when {
-                                        activeTypers.isNotEmpty() -> MaterialTheme.colorScheme.primary
-                                        isPeerBlocked -> MaterialTheme.colorScheme.error
-                                        presence?.isLiveOnline == true -> OnlineGreen
-                                        else -> MaterialTheme.colorScheme.onSurfaceVariant
-                                    },
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
                             }
                         }
                     }
@@ -1338,6 +1376,63 @@ fun ChatDetailScreen(
             currentUserId = currentUserId,
             onDismiss = { showStarredSheet = false },
             onUnstar = { msg -> room?.id?.let { onToggleStar(it, msg) } }
+        )
+    }
+
+    if (showContactDpDialog && room != null) {
+        val isSelfNotes = room.roomType == "direct" && room.participantIds.size == 1
+        val dpAccent = peerProfile?.accentIndex
+            ?: ((room.id.hashCode().let { if (it < 0) -it else it }) % 8).toLong()
+        val dpEmoji = when {
+            isSelfNotes -> "📝"
+            room.roomType == "group" -> "👥"
+            else -> peerProfile?.avatarEmoji?.ifBlank { "💬" } ?: "💬"
+        }
+        val dpImage = if (isDirectPeer) peerProfile?.avatarImageBase64.orEmpty() else ""
+        AlertDialog(
+            onDismissRequest = { showContactDpDialog = false },
+            title = { Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+            text = {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    ChatgramAvatar(
+                        emoji = dpEmoji,
+                        accentIndex = dpAccent,
+                        size = 112.dp,
+                        hasRing = true,
+                        showOnlineDot = presence?.isLiveOnline == true && !isPeerBlocked,
+                        imageBase64 = dpImage
+                    )
+                    if (peerProfile?.handle?.isNotBlank() == true) {
+                        Text(
+                            text = "@${peerProfile.handle}",
+                            style = MaterialTheme.typography.titleSmall,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                    if (peerProfile?.bio?.isNotBlank() == true) {
+                        Text(
+                            text = peerProfile.bio,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    } else if (subtitle.isNotBlank()) {
+                        Text(
+                            text = subtitle,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showContactDpDialog = false }) {
+                    Text("Close")
+                }
+            }
         )
     }
 }
