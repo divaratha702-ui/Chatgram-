@@ -3,9 +3,11 @@ package com.example.ui
 import android.Manifest
 import android.net.Uri
 import android.os.Build
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -28,16 +30,22 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.AddPhotoAlternate
 import androidx.compose.material.icons.filled.AlternateEmail
 import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Fingerprint
+import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -61,12 +69,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.credentials.CredentialManager
@@ -79,9 +90,17 @@ import com.example.media.ChatgramBiometricHelper
 import com.example.media.ChatgramMediaHelper
 import com.example.media.ChatgramNotificationHelper
 import com.example.ui.theme.AccentPalette
+import com.example.ui.theme.ChatgramThemePreset
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+
+private enum class ProfileSubPage {
+    MAIN,
+    EDIT_PROFILE,
+    THEME,
+    PRIVACY
+}
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -93,7 +112,7 @@ fun ProfileScreen(
     onSaveProfile: (String, String, String, String, String, String, Long, Boolean) -> Unit,
     onSaveAppLock: (Boolean, String?, Boolean, Boolean) -> Unit,
     onLockNow: () -> Unit,
-    onToggleDarkTheme: (Boolean) -> Unit,
+    onUpdateTheme: (Boolean, Long) -> Unit,
     onUnblockUser: (String) -> Unit,
     onNotify: (String) -> Unit
 ) {
@@ -103,6 +122,11 @@ fun ProfileScreen(
     val biometricAvailable = remember(context) { ChatgramBiometricHelper.isAvailable(context) }
     @Suppress("DEPRECATION")
     val clipboard = LocalClipboardManager.current
+
+    var subPage by remember { mutableStateOf(ProfileSubPage.MAIN) }
+    BackHandler(enabled = subPage != ProfileSubPage.MAIN) {
+        subPage = ProfileSubPage.MAIN
+    }
 
     var displayName by remember(userAccount?.displayName) {
         mutableStateOf(userAccount?.displayName ?: "")
@@ -189,6 +213,9 @@ fun ProfileScreen(
 
     val emojiChoices = listOf("💬", "👑", "🚀", "⚡", "🎨", "🎧", "☕", "🔥")
     val blockedIds = userAccount?.blockedUserIds.orEmpty()
+    val darkThemeEnabled = userAccount?.darkThemeEnabled ?: true
+    val activeColorIndex = (userAccount?.themeColorIndex ?: 0L).toInt()
+    val activePreset = ChatgramThemePreset.fromIndex(activeColorIndex)
 
     Box(
         modifier = Modifier.fillMaxSize(),
@@ -202,49 +229,230 @@ fun ProfileScreen(
                 .padding(horizontal = 20.dp, vertical = 16.dp),
             verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
-            Text(
-                text = stringResource(R.string.tab_profile),
-                style = MaterialTheme.typography.headlineMedium
-            )
+            when (subPage) {
+                ProfileSubPage.MAIN -> {
+                    Text(
+                        text = stringResource(R.string.tab_profile),
+                        style = MaterialTheme.typography.headlineMedium
+                    )
 
-            // Hero card with Profile Photo
-            Surface(
-                shape = RoundedCornerShape(24.dp),
-                color = MaterialTheme.colorScheme.surface,
-                tonalElevation = 2.dp,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(modifier = Modifier.padding(18.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        ChatgramAvatar(
-                            emoji = avatarEmoji,
-                            accentIndex = accentIndex,
-                            size = 68.dp,
-                            hasRing = true,
-                            showOnlineDot = true,
-                            imageBase64 = avatarImageBase64
-                        )
-                        Spacer(modifier = Modifier.width(16.dp))
-                        Column(modifier = Modifier.weight(1f)) {
+                    // Clean Profile Card: ONLY Profile Picture + Display Name (email, @id, status hidden on main profile)
+                    Surface(
+                        shape = RoundedCornerShape(26.dp),
+                        color = MaterialTheme.colorScheme.surface,
+                        tonalElevation = 2.dp,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 28.dp, horizontal = 20.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.spacedBy(14.dp)
+                        ) {
+                            ChatgramAvatar(
+                                emoji = avatarEmoji,
+                                accentIndex = accentIndex,
+                                size = 96.dp,
+                                hasRing = true,
+                                showOnlineDot = false,
+                                imageBase64 = avatarImageBase64
+                            )
                             Text(
                                 text = displayName.ifBlank { "Chatgrammer" },
-                                style = MaterialTheme.typography.titleLarge,
-                                fontWeight = FontWeight.Bold
+                                style = MaterialTheme.typography.headlineSmall,
+                                fontWeight = FontWeight.Bold,
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier.testTag("profile_main_name")
                             )
-                            Text(
-                                text = "@${handle.ifBlank { "loading" }}",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.primary
+                        }
+                    }
+
+                    // Settings Navigation Cards
+                    ProfileSettingsRowCard(
+                        icon = Icons.Filled.Edit,
+                        title = "Edit Profile",
+                        subtitle = "Photo, display name, @id, status & bio",
+                        tag = "open_edit_profile_button",
+                        onClick = { subPage = ProfileSubPage.EDIT_PROFILE }
+                    )
+
+                    ProfileSettingsRowCard(
+                        icon = Icons.Filled.Palette,
+                        title = "Theme & Appearance",
+                        subtitle = "${if (darkThemeEnabled) "Black Mode" else "White Mode"} · ${activePreset.label}",
+                        tag = "open_theme_settings_button",
+                        onClick = { subPage = ProfileSubPage.THEME }
+                    )
+
+                    ProfileSettingsRowCard(
+                        icon = Icons.Filled.Shield,
+                        title = "Privacy & Security",
+                        subtitle = "App Lock PIN, biometrics, alerts & blocked contacts",
+                        tag = "open_privacy_settings_button",
+                        onClick = { subPage = ProfileSubPage.PRIVACY }
+                    )
+
+                    Spacer(modifier = Modifier.height(4.dp))
+
+                    OutlinedButton(
+                        onClick = {
+                            signOut(credentialManager = credentialManager, scope = scope)
+                        },
+                        shape = RoundedCornerShape(18.dp),
+                        colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(50.dp)
+                            .testTag("sign_out_button")
+                    ) {
+                        Icon(Icons.AutoMirrored.Filled.Logout, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(stringResource(R.string.sign_out))
+                    }
+                }
+
+                ProfileSubPage.EDIT_PROFILE -> {
+                    SubPageHeader(
+                        title = "Edit Profile",
+                        onBack = { subPage = ProfileSubPage.MAIN }
+                    )
+
+                    Surface(
+                        shape = RoundedCornerShape(24.dp),
+                        color = MaterialTheme.colorScheme.surface,
+                        tonalElevation = 2.dp,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(18.dp),
+                            verticalArrangement = Arrangement.spacedBy(14.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally
+                        ) {
+                            ChatgramAvatar(
+                                emoji = avatarEmoji,
+                                accentIndex = accentIndex,
+                                size = 84.dp,
+                                hasRing = true,
+                                showOnlineDot = false,
+                                imageBase64 = avatarImageBase64
                             )
-                            val email = userAccount?.email
-                            if (!email.isNullOrBlank()) {
-                                Text(
-                                    text = email,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                OutlinedButton(
+                                    onClick = {
+                                        avatarPickerLauncher.launch(
+                                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                        )
+                                    },
+                                    modifier = Modifier.height(48.dp)
+                                ) {
+                                    Icon(Icons.Filled.AddPhotoAlternate, contentDescription = null, modifier = Modifier.size(18.dp))
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(if (avatarImageBase64.isBlank()) "Set Photo" else "Change Photo")
+                                }
+                                if (avatarImageBase64.isNotBlank()) {
+                                    OutlinedButton(
+                                        onClick = { avatarImageBase64 = "" },
+                                        modifier = Modifier.height(48.dp)
+                                    ) {
+                                        Icon(Icons.Filled.DeleteOutline, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        Spacer(modifier = Modifier.width(4.dp))
+                                        Text("Remove")
+                                    }
+                                }
                             }
                         }
+                    }
+
+                    Surface(
+                        shape = RoundedCornerShape(22.dp),
+                        color = MaterialTheme.colorScheme.surface,
+                        tonalElevation = 1.dp,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Text("Avatar Badge", style = MaterialTheme.typography.titleSmall)
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                emojiChoices.forEach { emoji ->
+                                    val selected = avatarEmoji == emoji
+                                    Surface(
+                                        onClick = { avatarEmoji = emoji },
+                                        shape = CircleShape,
+                                        color = if (selected) MaterialTheme.colorScheme.primaryContainer
+                                        else MaterialTheme.colorScheme.surfaceVariant,
+                                        modifier = Modifier.size(48.dp)
+                                    ) {
+                                        Box(contentAlignment = Alignment.Center) {
+                                            Text(emoji, fontSize = 22.sp)
+                                        }
+                                    }
+                                }
+                            }
+
+                            Text("Profile Ring Color", style = MaterialTheme.typography.titleSmall)
+                            FlowRow(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                AccentPalette.forEachIndexed { idx, pair ->
+                                    val isSelected = accentIndex == idx.toLong()
+                                    Box(
+                                        modifier = Modifier
+                                            .size(48.dp)
+                                            .clip(CircleShape)
+                                            .clickable { accentIndex = idx.toLong() }
+                                            .padding(if (isSelected) 2.dp else 6.dp)
+                                            .clip(CircleShape)
+                                            .background(Brush.linearGradient(listOf(pair.first, pair.second)))
+                                            .then(
+                                                if (isSelected) Modifier.border(3.dp, MaterialTheme.colorScheme.onSurface, CircleShape)
+                                                else Modifier
+                                            )
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    OutlinedTextField(
+                        value = displayName,
+                        onValueChange = { displayName = it.take(50) },
+                        label = { Text("Display name") },
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("profile_name_input")
+                    )
+
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        OutlinedTextField(
+                            value = handle,
+                            onValueChange = {
+                                handle = it.lowercase()
+                                    .filter { ch -> ch in 'a'..'z' || ch in '0'..'9' || ch == '_' }
+                                    .take(24)
+                            },
+                            label = { Text("Chatgram @id") },
+                            leadingIcon = { Icon(Icons.Filled.AlternateEmail, contentDescription = null) },
+                            supportingText = { Text("3–24 chars: lowercase letters, numbers, underscores") },
+                            singleLine = true,
+                            modifier = Modifier
+                                .weight(1f)
+                                .testTag("profile_handle_input")
+                        )
                         IconButton(
                             onClick = {
                                 if (handle.isNotBlank()) {
@@ -254,243 +462,337 @@ fun ProfileScreen(
                             },
                             modifier = Modifier.testTag("copy_handle_button")
                         ) {
-                            Icon(Icons.Filled.ContentCopy, contentDescription = "Copy handle")
+                            Icon(Icons.Filled.ContentCopy, contentDescription = "Copy @id")
                         }
                     }
 
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(
-                            onClick = {
-                                avatarPickerLauncher.launch(
-                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
-                                )
-                            },
-                            modifier = Modifier.height(48.dp)
-                        ) {
-                            Icon(Icons.Filled.AddPhotoAlternate, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(if (avatarImageBase64.isBlank()) "Set Profile Photo" else "Change Photo")
-                        }
-                        if (avatarImageBase64.isNotBlank()) {
-                            OutlinedButton(
-                                onClick = { avatarImageBase64 = "" },
-                                modifier = Modifier.height(48.dp)
-                            ) {
-                                Icon(Icons.Filled.DeleteOutline, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text("Remove")
-                            }
-                        }
-                    }
-                }
-            }
-
-            // Emoji & Color Picker
-            Surface(
-                shape = RoundedCornerShape(22.dp),
-                color = MaterialTheme.colorScheme.surface,
-                tonalElevation = 1.dp,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
-                    Text("Avatar Badge", style = MaterialTheme.typography.titleSmall)
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        emojiChoices.forEach { emoji ->
-                            val selected = avatarEmoji == emoji
-                            Surface(
-                                onClick = { avatarEmoji = emoji },
-                                shape = CircleShape,
-                                color = if (selected) MaterialTheme.colorScheme.primaryContainer
-                                else MaterialTheme.colorScheme.surfaceVariant,
-                                modifier = Modifier.size(48.dp)
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Text(emoji, fontSize = 22.sp)
-                                }
-                            }
-                        }
-                    }
-
-                    Text("Profile Theme Color", style = MaterialTheme.typography.titleSmall)
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        AccentPalette.forEachIndexed { idx, pair ->
-                            val isSelected = accentIndex == idx.toLong()
-                            Box(
-                                modifier = Modifier
-                                    .size(48.dp)
-                                    .clip(CircleShape)
-                                    .clickable { accentIndex = idx.toLong() }
-                                    .padding(if (isSelected) 2.dp else 6.dp)
-                                    .clip(CircleShape)
-                                    .background(Brush.linearGradient(listOf(pair.first, pair.second)))
-                                    .then(
-                                        if (isSelected) Modifier.border(3.dp, MaterialTheme.colorScheme.onSurface, CircleShape)
-                                        else Modifier
-                                    )
-                            )
-                        }
-                    }
-                }
-            }
-
-            // Editable Fields
-            OutlinedTextField(
-                value = displayName,
-                onValueChange = { displayName = it.take(50) },
-                label = { Text("Display name") },
-                singleLine = true,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("profile_name_input")
-            )
-
-            OutlinedTextField(
-                value = handle,
-                onValueChange = { handle = it.lowercase().filter { ch -> ch in 'a'..'z' || ch in '0'..'9' || ch == '_' }.take(24) },
-                label = { Text("Instagram-style @id") },
-                leadingIcon = { Icon(Icons.Filled.AlternateEmail, contentDescription = null) },
-                supportingText = { Text("3–24 chars: lowercase letters, numbers, underscores") },
-                singleLine = true,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("profile_handle_input")
-            )
-
-            OutlinedTextField(
-                value = statusText,
-                onValueChange = { statusText = it.take(80) },
-                label = { Text("Status vibe") },
-                singleLine = true,
-                modifier = Modifier.fillMaxWidth()
-            )
-
-            OutlinedTextField(
-                value = bio,
-                onValueChange = { bio = it.take(160) },
-                label = { Text("Bio") },
-                minLines = 2,
-                maxLines = 3,
-                modifier = Modifier.fillMaxWidth()
-            )
-
-            Surface(
-                shape = RoundedCornerShape(18.dp),
-                color = MaterialTheme.colorScheme.surface,
-                tonalElevation = 1.dp,
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text("Push & Message Alerts", style = MaterialTheme.typography.titleSmall)
-                            Text(
-                                "Notify when new messages or calls arrive",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        Switch(
-                            checked = notificationsEnabled,
-                            onCheckedChange = { enabled ->
-                                notificationsEnabled = enabled
-                                if (enabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-                                    !ChatgramNotificationHelper.canPostNotifications(context)
-                                ) {
-                                    notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                                }
-                            }
-                        )
-                    }
-                    Spacer(modifier = Modifier.height(8.dp))
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Filled.DarkMode, contentDescription = null, modifier = Modifier.size(18.dp))
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text("Royal Obsidian Dark Mode", style = MaterialTheme.typography.titleSmall)
-                        }
-                        Switch(
-                            checked = userAccount?.darkThemeEnabled ?: true,
-                            onCheckedChange = onToggleDarkTheme
-                        )
-                    }
-                }
-            }
-
-            Button(
-                onClick = {
-                    onSaveProfile(
-                        handle,
-                        displayName,
-                        bio,
-                        statusText,
-                        avatarEmoji,
-                        avatarImageBase64,
-                        accentIndex,
-                        notificationsEnabled
+                    OutlinedTextField(
+                        value = statusText,
+                        onValueChange = { statusText = it.take(80) },
+                        label = { Text("Status vibe") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
                     )
-                },
-                enabled = !isBusy && displayName.isNotBlank() && handle.length >= 3,
-                shape = RoundedCornerShape(18.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(52.dp)
-                    .testTag("save_profile_button")
-            ) {
-                Icon(Icons.Filled.Check, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(modifier = Modifier.width(8.dp))
-                Text("Save Profile")
-            }
 
-            // Blocked Contacts section
-            if (blockedIds.isNotEmpty()) {
-                Surface(
-                    shape = RoundedCornerShape(22.dp),
-                    color = MaterialTheme.colorScheme.surface,
-                    tonalElevation = 1.dp,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Column(
-                        modifier = Modifier.padding(16.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    OutlinedTextField(
+                        value = bio,
+                        onValueChange = { bio = it.take(160) },
+                        label = { Text("Bio") },
+                        minLines = 2,
+                        maxLines = 3,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+
+                    Button(
+                        onClick = {
+                            onSaveProfile(
+                                handle,
+                                displayName,
+                                bio,
+                                statusText,
+                                avatarEmoji,
+                                avatarImageBase64,
+                                accentIndex,
+                                notificationsEnabled
+                            )
+                            subPage = ProfileSubPage.MAIN
+                        },
+                        enabled = !isBusy && displayName.isNotBlank() && handle.length >= 3,
+                        shape = RoundedCornerShape(18.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(52.dp)
+                            .testTag("save_profile_button")
                     ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Filled.Block, contentDescription = null, tint = MaterialTheme.colorScheme.error)
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text("Blocked Contacts (${blockedIds.size})", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                        Icon(Icons.Filled.Check, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text("Save Profile")
+                    }
+                }
+
+                ProfileSubPage.THEME -> {
+                    SubPageHeader(
+                        title = "Theme & Appearance",
+                        onBack = { subPage = ProfileSubPage.MAIN }
+                    )
+
+                    Surface(
+                        shape = RoundedCornerShape(22.dp),
+                        color = MaterialTheme.colorScheme.surface,
+                        tonalElevation = 1.dp,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Text("Display Mode", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(12.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                ModeChoiceCard(
+                                    icon = Icons.Filled.LightMode,
+                                    label = "White Mode",
+                                    selected = !darkThemeEnabled,
+                                    previewBg = Color(0xFFFFFFFF),
+                                    previewInk = Color(0xFF111118),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("theme_white_mode_button"),
+                                    onClick = { onUpdateTheme(false, activeColorIndex.toLong()) }
+                                )
+                                ModeChoiceCard(
+                                    icon = Icons.Filled.DarkMode,
+                                    label = "Black Mode",
+                                    selected = darkThemeEnabled,
+                                    previewBg = Color(0xFF07070D),
+                                    previewInk = Color(0xFFF5F3FF),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("theme_black_mode_button"),
+                                    onClick = { onUpdateTheme(true, activeColorIndex.toLong()) }
+                                )
+                            }
                         }
-                        blockedIds.forEach { blockedUid ->
-                            val matchingRoom = chats.firstOrNull { blockedUid in it.participantIds }
-                            val blockedLabel = matchingRoom?.participantNames?.get(blockedUid)
-                                ?: matchingRoom?.participantHandles?.get(blockedUid)?.let { "@$it" }
-                                ?: "User ${blockedUid.take(8)}"
+                    }
+
+                    Surface(
+                        shape = RoundedCornerShape(22.dp),
+                        color = MaterialTheme.colorScheme.surface,
+                        tonalElevation = 1.dp,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Text("Chatgram Color Theme", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                            ChatgramThemePreset.entries.forEach { preset ->
+                                val selected = activeColorIndex == preset.index
+                                val swatchColor = if (darkThemeEnabled) preset.swatchDark else preset.swatchLight
+                                Surface(
+                                    onClick = { onUpdateTheme(darkThemeEnabled, preset.index.toLong()) },
+                                    shape = RoundedCornerShape(16.dp),
+                                    color = if (selected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f)
+                                    else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                                    border = if (selected) BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary) else null,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("theme_preset_${preset.index}")
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                        ) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(30.dp)
+                                                    .clip(CircleShape)
+                                                    .background(swatchColor)
+                                                    .border(1.dp, MaterialTheme.colorScheme.outline, CircleShape)
+                                            )
+                                            Text(
+                                                text = preset.label,
+                                                style = MaterialTheme.typography.titleSmall,
+                                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                                            )
+                                        }
+                                        if (selected) {
+                                            Icon(
+                                                imageVector = Icons.Filled.CheckCircle,
+                                                contentDescription = "Selected",
+                                                tint = MaterialTheme.colorScheme.primary
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                ProfileSubPage.PRIVACY -> {
+                    SubPageHeader(
+                        title = "Privacy & Security",
+                        onBack = { subPage = ProfileSubPage.MAIN }
+                    )
+
+                    Surface(
+                        shape = RoundedCornerShape(18.dp),
+                        color = MaterialTheme.colorScheme.surface,
+                        tonalElevation = 1.dp,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 14.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text("Push & Message Alerts", style = MaterialTheme.typography.titleSmall)
+                                Text(
+                                    "Notify when new messages or calls arrive",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Switch(
+                                checked = notificationsEnabled,
+                                onCheckedChange = { enabled ->
+                                    notificationsEnabled = enabled
+                                    if (enabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                                        !ChatgramNotificationHelper.canPostNotifications(context)
+                                    ) {
+                                        notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                    }
+                                    onSaveProfile(
+                                        handle,
+                                        displayName,
+                                        bio,
+                                        statusText,
+                                        avatarEmoji,
+                                        avatarImageBase64,
+                                        accentIndex,
+                                        enabled
+                                    )
+                                }
+                            )
+                        }
+                    }
+
+                    Surface(
+                        shape = RoundedCornerShape(22.dp),
+                        color = MaterialTheme.colorScheme.surface,
+                        tonalElevation = 1.dp,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Filled.Shield, contentDescription = null, tint = MaterialTheme.colorScheme.secondary)
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text("App Lock & Biometrics", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                            }
                             Row(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween,
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Text(blockedLabel, style = MaterialTheme.typography.bodyMedium)
+                                Text("Enable App Lock", style = MaterialTheme.typography.titleSmall)
+                                Switch(checked = appLockEnabled, onCheckedChange = { appLockEnabled = it })
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Row(verticalAlignment = Alignment.CenterVertically) {
+                                        Icon(Icons.Filled.Fingerprint, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text("Fingerprint / Face Unlock", style = MaterialTheme.typography.titleSmall)
+                                    }
+                                    Text(
+                                        text = if (biometricAvailable) "Unlock app and locked chats with biometrics"
+                                        else "Set a screen lock / fingerprint on device to enable",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                Switch(
+                                    checked = biometricEnabled,
+                                    onCheckedChange = { biometricEnabled = it },
+                                    enabled = biometricAvailable
+                                )
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text("Lock on Background", style = MaterialTheme.typography.titleSmall)
+                                Switch(checked = lockOnBg, onCheckedChange = { lockOnBg = it })
+                            }
+                            OutlinedTextField(
+                                value = pinInput,
+                                onValueChange = { ch -> pinInput = ch.filter { it.isDigit() }.take(8) },
+                                label = {
+                                    Text(
+                                        if (userAccount?.appLockPinHash.isNullOrBlank()) "4–8 Digit PIN"
+                                        else "New PIN (optional)"
+                                    )
+                                },
+                                leadingIcon = { Icon(Icons.Filled.Lock, contentDescription = null) },
+                                singleLine = true,
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                                Button(
+                                    onClick = {
+                                        onSaveAppLock(appLockEnabled, pinInput.ifBlank { null }, lockOnBg, biometricEnabled)
+                                        pinInput = ""
+                                    },
+                                    enabled = !isBusy && (!appLockEnabled || biometricEnabled || pinInput.length >= 4 || !userAccount?.appLockPinHash.isNullOrBlank()),
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .height(48.dp)
+                                ) {
+                                    Text("Save Lock")
+                                }
                                 OutlinedButton(
-                                    onClick = { onUnblockUser(blockedUid) },
+                                    onClick = onLockNow,
                                     modifier = Modifier.height(48.dp)
                                 ) {
-                                    Text("Unblock")
+                                    Text("Lock Now")
+                                }
+                            }
+                        }
+                    }
+
+                    if (blockedIds.isNotEmpty()) {
+                        Surface(
+                            shape = RoundedCornerShape(22.dp),
+                            color = MaterialTheme.colorScheme.surface,
+                            tonalElevation = 1.dp,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(Icons.Filled.Block, contentDescription = null, tint = MaterialTheme.colorScheme.error)
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text("Blocked Contacts (${blockedIds.size})", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                                }
+                                blockedIds.forEach { blockedUid ->
+                                    val matchingRoom = chats.firstOrNull { blockedUid in it.participantIds }
+                                    val blockedLabel = matchingRoom?.participantNames?.get(blockedUid)
+                                        ?: matchingRoom?.participantHandles?.get(blockedUid)?.let { "@$it" }
+                                        ?: "User ${blockedUid.take(8)}"
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Text(blockedLabel, style = MaterialTheme.typography.bodyMedium)
+                                        OutlinedButton(
+                                            onClick = { onUnblockUser(blockedUid) },
+                                            modifier = Modifier.height(48.dp)
+                                        ) {
+                                            Text("Unblock")
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -498,115 +800,129 @@ fun ProfileScreen(
                 }
             }
 
-            // App Lock card for member convenience
+            Spacer(modifier = Modifier.height(24.dp))
+        }
+    }
+}
+
+@Composable
+private fun SubPageHeader(
+    title: String,
+    onBack: () -> Unit
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        IconButton(
+            onClick = onBack,
+            modifier = Modifier.testTag("profile_subpage_back")
+        ) {
+            Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+        }
+        Text(
+            text = title,
+            style = MaterialTheme.typography.headlineSmall,
+            fontWeight = FontWeight.Bold
+        )
+    }
+}
+
+@Composable
+private fun ProfileSettingsRowCard(
+    icon: ImageVector,
+    title: String,
+    subtitle: String,
+    tag: String,
+    onClick: () -> Unit
+) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(20.dp),
+        color = MaterialTheme.colorScheme.surface,
+        tonalElevation = 1.dp,
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag(tag)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
             Surface(
-                shape = RoundedCornerShape(22.dp),
-                color = MaterialTheme.colorScheme.surface,
-                tonalElevation = 1.dp,
-                modifier = Modifier.fillMaxWidth()
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.primaryContainer,
+                modifier = Modifier.size(42.dp)
             ) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Filled.Shield, contentDescription = null, tint = MaterialTheme.colorScheme.secondary)
-                        Spacer(modifier = Modifier.width(8.dp))
-                        Text("App Lock & Biometrics", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                    }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text("Enable App Lock", style = MaterialTheme.typography.titleSmall)
-                        Switch(checked = appLockEnabled, onCheckedChange = { appLockEnabled = it })
-                    }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(Icons.Filled.Fingerprint, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text("Fingerprint / Face Unlock", style = MaterialTheme.typography.titleSmall)
-                            }
-                            Text(
-                                text = if (biometricAvailable) "Unlock app and locked chats with biometrics"
-                                else "Set a screen lock / fingerprint on device to enable",
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                        Switch(
-                            checked = biometricEnabled,
-                            onCheckedChange = { biometricEnabled = it },
-                            enabled = biometricAvailable
-                        )
-                    }
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text("Lock on Background", style = MaterialTheme.typography.titleSmall)
-                        Switch(checked = lockOnBg, onCheckedChange = { lockOnBg = it })
-                    }
-                    OutlinedTextField(
-                        value = pinInput,
-                        onValueChange = { ch -> pinInput = ch.filter { it.isDigit() }.take(8) },
-                        label = {
-                            Text(
-                                if (userAccount?.appLockPinHash.isNullOrBlank()) "4–8 Digit PIN"
-                                else "New PIN (optional)"
-                            )
-                        },
-                        leadingIcon = { Icon(Icons.Filled.Lock, contentDescription = null) },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = icon,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                        modifier = Modifier.size(20.dp)
                     )
-                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
-                        Button(
-                            onClick = {
-                                onSaveAppLock(appLockEnabled, pinInput.ifBlank { null }, lockOnBg, biometricEnabled)
-                                pinInput = ""
-                            },
-                            enabled = !isBusy && (!appLockEnabled || biometricEnabled || pinInput.length >= 4 || !userAccount?.appLockPinHash.isNullOrBlank()),
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(48.dp)
-                        ) {
-                            Text("Save Lock")
-                        }
-                        OutlinedButton(
-                            onClick = onLockNow,
-                            modifier = Modifier.height(48.dp)
-                        ) {
-                            Text("Lock Now")
-                        }
-                    }
                 }
             }
-
-            OutlinedButton(
-                onClick = {
-                    signOut(credentialManager = credentialManager, scope = scope)
-                },
-                shape = RoundedCornerShape(18.dp),
-                colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(50.dp)
-                    .testTag("sign_out_button")
-            ) {
-                Icon(Icons.AutoMirrored.Filled.Logout, contentDescription = null, modifier = Modifier.size(18.dp))
-                Spacer(modifier = Modifier.width(8.dp))
-                Text(stringResource(R.string.sign_out))
+            Spacer(modifier = Modifier.width(14.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(text = title, style = MaterialTheme.typography.titleSmall, fontWeight = FontWeight.SemiBold)
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
             }
+            Icon(
+                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+}
 
-            Spacer(modifier = Modifier.height(24.dp))
+@Composable
+private fun ModeChoiceCard(
+    icon: ImageVector,
+    label: String,
+    selected: Boolean,
+    previewBg: Color,
+    previewInk: Color,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit
+) {
+    Surface(
+        onClick = onClick,
+        shape = RoundedCornerShape(18.dp),
+        color = if (selected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.7f)
+        else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+        border = BorderStroke(
+            width = if (selected) 2.dp else 1.dp,
+            color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outlineVariant
+        ),
+        modifier = modifier
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Surface(
+                shape = CircleShape,
+                color = previewBg,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                modifier = Modifier.size(40.dp)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(icon, contentDescription = label, tint = previewInk, modifier = Modifier.size(20.dp))
+                }
+            }
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelLarge,
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+            )
         }
     }
 }

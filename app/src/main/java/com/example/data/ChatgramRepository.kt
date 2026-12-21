@@ -78,6 +78,7 @@ class ChatgramRepository(
                             "approvalStatus" to if (isAdmin) "approved" else existing.approvalStatus.ifBlank { "pending" },
                             "notificationsEnabled" to existing.notificationsEnabled,
                             "darkThemeEnabled" to existing.darkThemeEnabled,
+                            "themeColorIndex" to existing.themeColorIndex.coerceIn(0L, 5L),
                             "appLockEnabled" to existing.appLockEnabled,
                             "appLockPinHash" to existing.appLockPinHash,
                             "lockOnBackground" to existing.lockOnBackground,
@@ -158,6 +159,7 @@ class ChatgramRepository(
                     "approvalStatus" to if (isAdmin) "approved" else "pending",
                     "notificationsEnabled" to true,
                     "darkThemeEnabled" to true,
+                    "themeColorIndex" to 0L,
                     "appLockEnabled" to false,
                     "appLockPinHash" to "",
                     "lockOnBackground" to true,
@@ -535,6 +537,27 @@ class ChatgramRepository(
             userRef.update(
                 mapOf(
                     "darkThemeEnabled" to enabled,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, userRef.path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun updateThemeAppearance(darkTheme: Boolean, themeColorIndex: Long): Result<Unit> {
+        val uid = auth.currentUser?.uid
+            ?: return Result.failure(IllegalStateException("Not signed in"))
+        val userRef = db.collection("users").document(uid)
+        return try {
+            userRef.update(
+                mapOf(
+                    "darkThemeEnabled" to darkTheme,
+                    "themeColorIndex" to themeColorIndex.coerceIn(0L, 5L),
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             ).await()
@@ -1101,8 +1124,15 @@ class ChatgramRepository(
                 .map { snapshot ->
                     val nowMs = System.currentTimeMillis()
                     snapshot.toObjects(ChatMessage::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-                        .filter { it.expiresAt == null || it.expiresAt.toDate().time > nowMs }
-                        .sortedBy { it.createdAt ?: Timestamp(0, 0) }
+                        .filter { msg ->
+                            val notExpired = msg.expiresAt == null || msg.expiresAt.toDate().time > nowMs
+                            val notHidden = currentUserId !in msg.hiddenBy
+                            val visibleSchedule = msg.scheduledAt == null ||
+                                msg.senderId == currentUserId ||
+                                msg.scheduledAt.toDate().time <= nowMs
+                            notExpired && notHidden && visibleSchedule
+                        }
+                        .sortedBy { it.scheduledAt ?: it.createdAt ?: Timestamp(0, 0) }
                 }
                 .catch { error ->
                     val firestoreError = generateSequence(error) { it.cause }
@@ -1259,7 +1289,9 @@ class ChatgramRepository(
         mimeType: String = "",
         mediaDurationSec: Long = 0L,
         pollOptions: List<String> = emptyList(),
-        forwarded: Boolean = false
+        forwarded: Boolean = false,
+        viewOnce: Boolean = false,
+        scheduledAt: Timestamp? = null
     ): Result<Unit> {
         val uid = auth.currentUser?.uid
             ?: return Result.failure(IllegalStateException("Not signed in"))
@@ -1271,6 +1303,7 @@ class ChatgramRepository(
         val cleanEmoji = senderEmoji.trim().ifBlank { "💬" }.take(12)
         val msgRef = db.collection("chats").document(room.id).collection("messages").document()
         val participants = (room.participantIds + uid).distinct().take(50)
+        val isFutureScheduled = scheduledAt != null && scheduledAt.toDate().time > System.currentTimeMillis()
 
         return try {
             val payload = mutableMapOf<String, Any>(
@@ -1284,10 +1317,18 @@ class ChatgramRepository(
                 "edited" to false,
                 "reactions" to emptyMap<String, String>(),
                 "starredBy" to emptyList<String>(),
+                "hiddenBy" to emptyList<String>(),
                 "participantIds" to participants,
                 "createdAt" to FieldValue.serverTimestamp(),
                 "updatedAt" to FieldValue.serverTimestamp()
             )
+            if (viewOnce && messageType == "image") {
+                payload["viewOnce"] = true
+                payload["viewedBy"] = emptyList<String>()
+            }
+            if (isFutureScheduled && scheduledAt != null) {
+                payload["scheduledAt"] = scheduledAt
+            }
             if (room.disappearingHours > 0L) {
                 val expireMs = System.currentTimeMillis() + (room.disappearingHours * 3_600_000L)
                 payload["expiresAt"] = Timestamp(Date(expireMs))
@@ -1315,32 +1356,70 @@ class ChatgramRepository(
             }
             msgRef.set(payload).await()
 
-            val nextUnread = room.unreadCounts.toMutableMap()
-            participants.forEach { memberId ->
-                if (memberId == uid) {
-                    nextUnread[memberId] = 0L
-                } else {
-                    nextUnread[memberId] = ((nextUnread[memberId] ?: 0L) + 1L).coerceAtMost(999L)
+            if (!isFutureScheduled) {
+                val nextUnread = room.unreadCounts.toMutableMap()
+                participants.forEach { memberId ->
+                    if (memberId == uid) {
+                        nextUnread[memberId] = 0L
+                    } else {
+                        nextUnread[memberId] = ((nextUnread[memberId] ?: 0L) + 1L).coerceAtMost(999L)
+                    }
                 }
+
+                val previewText = when {
+                    viewOnce && messageType == "image" -> "1️⃣ View Once Photo"
+                    messageType == "image" -> if (cleanText == "Photo") "📷 Photo" else "📷 $cleanText"
+                    messageType == "audio" -> "🎤 Voice note (${mediaDurationSec}s)"
+                    messageType == "file" -> "📎 ${fileName.ifBlank { cleanText }}"
+                    messageType == "poll" -> "📊 Poll: $cleanText"
+                    else -> cleanText
+                }.take(300)
+
+                db.collection("chats").document(room.id).update(
+                    mapOf(
+                        "lastMessageText" to previewText,
+                        "lastMessageSenderName" to cleanSender,
+                        "lastMessageSenderId" to uid,
+                        "lastMessageAt" to FieldValue.serverTimestamp(),
+                        "lastReadAtByUser.$uid" to FieldValue.serverTimestamp(),
+                        "unreadCounts" to nextUnread,
+                        "typingMap.$uid" to FieldValue.delete(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
             }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, msgRef.path)
+            Result.failure(e)
+        }
+    }
 
-            val previewText = when (messageType) {
-                "image" -> if (cleanText == "Photo") "📷 Photo" else "📷 $cleanText"
-                "audio" -> "🎤 Voice note (${mediaDurationSec}s)"
-                "file" -> "📎 ${fileName.ifBlank { cleanText }}"
-                "poll" -> "📊 Poll: $cleanText"
-                else -> cleanText
-            }.take(300)
-
+    suspend fun sendScheduledMessageNow(room: ChatRoom, message: ChatMessage): Result<Unit> {
+        val uid = auth.currentUser?.uid
+            ?: return Result.failure(IllegalStateException("Not signed in"))
+        val msgRef = db.collection("chats").document(room.id).collection("messages").document(message.id)
+        return try {
+            msgRef.update(
+                mapOf(
+                    "scheduledAt" to FieldValue.delete(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            val nextUnread = room.unreadCounts.toMutableMap()
+            room.participantIds.forEach { memberId ->
+                if (memberId == uid) nextUnread[memberId] = 0L
+                else nextUnread[memberId] = ((nextUnread[memberId] ?: 0L) + 1L).coerceAtMost(999L)
+            }
             db.collection("chats").document(room.id).update(
                 mapOf(
-                    "lastMessageText" to previewText,
-                    "lastMessageSenderName" to cleanSender,
+                    "lastMessageText" to message.text.take(300),
+                    "lastMessageSenderName" to message.senderName.take(50),
                     "lastMessageSenderId" to uid,
                     "lastMessageAt" to FieldValue.serverTimestamp(),
-                    "lastReadAtByUser.$uid" to FieldValue.serverTimestamp(),
                     "unreadCounts" to nextUnread,
-                    "typingMap.$uid" to FieldValue.delete(),
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             ).await()
@@ -1348,7 +1427,50 @@ class ChatgramRepository(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.CREATE, msgRef.path)
+            handleFirestoreError(e, OperationType.UPDATE, msgRef.path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun markViewOnceViewed(chatId: String, message: ChatMessage): Result<Unit> {
+        val uid = auth.currentUser?.uid
+            ?: return Result.failure(IllegalStateException("Not signed in"))
+        if (uid in message.viewedBy) return Result.success(Unit)
+        val msgRef = db.collection("chats").document(chatId).collection("messages").document(message.id)
+        return try {
+            val nextViewed = (message.viewedBy + uid).distinct().take(50)
+            msgRef.update(
+                mapOf(
+                    "viewedBy" to nextViewed,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, msgRef.path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun hideMessageForMe(chatId: String, message: ChatMessage): Result<Unit> {
+        val uid = auth.currentUser?.uid
+            ?: return Result.failure(IllegalStateException("Not signed in"))
+        val msgRef = db.collection("chats").document(chatId).collection("messages").document(message.id)
+        return try {
+            val nextHidden = (message.hiddenBy + uid).distinct().take(50)
+            msgRef.update(
+                mapOf(
+                    "hiddenBy" to nextHidden,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, msgRef.path)
             Result.failure(e)
         }
     }
@@ -1702,6 +1824,101 @@ class ChatgramRepository(
             handleFirestoreError(e, OperationType.UPDATE, docRef.path)
             Result.failure(e)
         }
+    }
+
+    suspend fun saveCallOffer(callId: String, offerSdp: String): Result<Unit> {
+        requireUserId()
+        val docRef = db.collection("calls").document(callId)
+        return try {
+            docRef.update(
+                mapOf(
+                    "offerSdp" to offerSdp.take(19500),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, docRef.path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun saveCallAnswer(callId: String, answerSdp: String): Result<Unit> {
+        requireUserId()
+        val docRef = db.collection("calls").document(callId)
+        return try {
+            docRef.update(
+                mapOf(
+                    "answerSdp" to answerSdp.take(19500),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, docRef.path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun addIceCandidate(
+        callId: String,
+        participantIds: List<String>,
+        sdpMid: String,
+        sdpMLineIndex: Int,
+        candidate: String
+    ): Result<Unit> {
+        val uid = auth.currentUser?.uid
+            ?: return Result.failure(IllegalStateException("Not signed in"))
+        if (participantIds.size != 2 || uid !in participantIds) {
+            return Result.failure(IllegalArgumentException("Invalid call participants"))
+        }
+        val candRef = db.collection("calls").document(callId).collection("candidates").document()
+        return try {
+            candRef.set(
+                mapOf(
+                    "senderId" to uid,
+                    "sdpMid" to sdpMid.take(64),
+                    "sdpMLineIndex" to sdpMLineIndex.coerceIn(0, 32),
+                    "candidate" to candidate.take(1950),
+                    "participantIds" to participantIds,
+                    "createdAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, candRef.path)
+            Result.failure(e)
+        }
+    }
+
+    fun observeIceCandidates(callId: String, currentUserId: String): Flow<List<IceCandidateRecord>> = flow {
+        val uid = requireUserId()
+        val path = "calls/$callId/candidates"
+        emitAll(
+            db.collection("calls").document(callId).collection("candidates")
+                .whereArrayContains("participantIds", currentUserId)
+                .snapshots()
+                .map { snapshot ->
+                    snapshot.toObjects(IceCandidateRecord::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                }
+                .catch { error ->
+                    val firestoreError = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (firestoreError == null && error is CancellationException) throw error
+                    val exceptionToLog = firestoreError ?: (error as? Exception)
+                    if (exceptionToLog != null && auth.currentUser?.uid == uid) {
+                        handleFirestoreError(exceptionToLog, OperationType.LIST, path)
+                    }
+                    throw error
+                }
+        )
     }
 
     fun observeAnnouncements(): Flow<List<BroadcastAnnouncement>> = flow {

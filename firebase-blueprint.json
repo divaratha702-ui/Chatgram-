@@ -12,7 +12,8 @@
         "role": { "type": "string", "enum": ["admin", "member"], "description": "Account role." },
         "approvalStatus": { "type": "string", "enum": ["pending", "approved", "rejected"], "description": "Admin approval gate state." },
         "notificationsEnabled": { "type": "boolean", "description": "Push/in-app alert toggle." },
-        "darkThemeEnabled": { "type": "boolean", "description": "Royal Obsidian dark mode toggle." },
+        "darkThemeEnabled": { "type": "boolean", "description": "Dark (Black) vs Light (White) theme toggle." },
+        "themeColorIndex": { "type": "integer", "description": "Selected Chatgram accent theme index (0..5)." },
         "appLockEnabled": { "type": "boolean", "description": "Whether App Lock PIN is active." },
         "appLockPinHash": { "type": "string", "description": "SHA-256 hash of user App Lock PIN." },
         "lockOnBackground": { "type": "boolean", "description": "Auto-lock when app returns from background." },
@@ -130,6 +131,10 @@
         "pollOptions": { "type": "array", "description": "Optional poll choices (2 to 6 items)." },
         "pollVotes": { "type": "object", "description": "Optional map of voter UID to selected option index." },
         "starredBy": { "type": "array", "description": "List of UIDs who starred this message." },
+        "hiddenBy": { "type": "array", "description": "List of UIDs who deleted this message for themselves." },
+        "viewOnce": { "type": "boolean", "description": "Whether photo is view-once and locked after opening." },
+        "viewedBy": { "type": "array", "description": "List of UIDs who already opened a view-once photo." },
+        "scheduledAt": { "type": "string", "format": "date-time", "description": "Optional scheduled delivery timestamp." },
         "expiresAt": { "type": "string", "format": "date-time", "description": "Optional disappearing message expiry timestamp." },
         "forwarded": { "type": "boolean", "description": "Whether message was forwarded." },
         "edited": { "type": "boolean", "description": "Whether message text was edited." },
@@ -183,6 +188,8 @@
         "callType": { "type": "string", "enum": ["audio", "video"], "description": "Audio or video call." },
         "status": { "type": "string", "enum": ["ringing", "active", "ended", "declined", "missed"], "description": "Call lifecycle state." },
         "participantIds": { "type": "array", "description": "Both caller and callee UIDs." },
+        "offerSdp": { "type": "string", "description": "WebRTC SDP offer from caller." },
+        "answerSdp": { "type": "string", "description": "WebRTC SDP answer from callee." },
         "startedAt": { "type": "string", "format": "date-time", "description": "Timestamp when call was answered." },
         "endedAt": { "type": "string", "format": "date-time", "description": "Timestamp when call ended." },
         "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on creation." },
@@ -192,6 +199,20 @@
         "chatId", "callerId", "callerName", "callerHandle", "calleeId",
         "calleeName", "callType", "status", "participantIds", "createdAt", "updatedAt"
       ]
+    },
+    "IceCandidateRecord": {
+      "title": "IceCandidateRecord",
+      "description": "WebRTC ICE candidate exchanged via Firestore call signaling.",
+      "type": "object",
+      "properties": {
+        "senderId": { "type": "string", "description": "Sender UID." },
+        "sdpMid": { "type": "string", "description": "Media stream ID." },
+        "sdpMLineIndex": { "type": "integer", "description": "Media line index." },
+        "candidate": { "type": "string", "description": "ICE candidate SDP string." },
+        "participantIds": { "type": "array", "description": "Both call participants." },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp." }
+      },
+      "required": ["senderId", "sdpMid", "sdpMLineIndex", "candidate", "participantIds", "createdAt"]
     },
     "BroadcastAnnouncement": {
       "title": "BroadcastAnnouncement",
@@ -241,6 +262,10 @@
     "/calls/{callId}": {
       "schema": { "$ref": "#/entities/CallSession" },
       "description": "Real-time voice and video call signaling scoped to participantIds."
+    },
+    "/calls/{callId}/candidates/{candidateId}": {
+      "schema": { "$ref": "#/entities/IceCandidateRecord" },
+      "description": "WebRTC ICE candidates for real-time audio/video calls."
     },
     "/announcements/{announcementId}": {
       "schema": { "$ref": "#/entities/BroadcastAnnouncement" },

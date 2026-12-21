@@ -1,9 +1,11 @@
 package com.example.ui
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -21,6 +23,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Forward
 import androidx.compose.material.icons.automirrored.filled.Reply
+import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.AttachFile
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
@@ -28,12 +31,16 @@ import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Done
 import androidx.compose.material.icons.filled.DoneAll
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.LockClock
 import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PhotoCamera
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Poll
+import androidx.compose.material.icons.filled.ScheduleSend
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.StarBorder
 import androidx.compose.material.icons.filled.Timer
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -46,7 +53,9 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
@@ -57,7 +66,10 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.example.data.ChatMessage
 import com.example.media.ChatgramMediaHelper
+import java.text.SimpleDateFormat
+import java.util.Locale
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun MessageBubbleItem(
     message: ChatMessage,
@@ -75,10 +87,15 @@ fun MessageBubbleItem(
     onToggleStar: () -> Unit,
     onVotePoll: (Long) -> Unit,
     onDelete: () -> Unit,
+    onDeleteForMe: () -> Unit,
     onOpenImage: (String) -> Unit,
+    onOpenViewOnce: (ChatMessage) -> Unit,
+    onSendScheduledNow: () -> Unit,
     onToggleVoicePlay: () -> Unit,
     onOpenFile: () -> Unit
 ) {
+    val haptic = LocalHapticFeedback.current
+
     if (message.messageType == "call") {
         Box(
             modifier = Modifier
@@ -102,8 +119,13 @@ fun MessageBubbleItem(
         return
     }
 
-    val imageBitmap = remember(message.mediaBase64, message.messageType) {
-        if (message.messageType == "image" && message.mediaBase64.isNotBlank()) {
+    val isPendingScheduled = remember(message.scheduledAt) {
+        val sched = message.scheduledAt?.toDate()?.time
+        sched != null && sched > System.currentTimeMillis()
+    }
+
+    val imageBitmap = remember(message.mediaBase64, message.messageType, message.viewOnce) {
+        if (message.messageType == "image" && !message.viewOnce && message.mediaBase64.isNotBlank()) {
             ChatgramMediaHelper.decodeBase64ToImageBitmap(message.mediaBase64)
         } else null
     }
@@ -137,10 +159,73 @@ fun MessageBubbleItem(
             modifier = Modifier
                 .widthIn(max = 310.dp)
                 .clip(RoundedCornerShape(20.dp))
-                .clickable(onClick = onSelectToggle)
+                .combinedClickable(
+                    onClick = onSelectToggle,
+                    onLongClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                        onSelectToggle()
+                    }
+                )
                 .testTag("message_bubble_${message.id}")
         ) {
             Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
+                if (isPendingScheduled && message.scheduledAt != null) {
+                    val fmt = remember(message.scheduledAt) {
+                        SimpleDateFormat("MMM d, h:mm a", Locale.getDefault()).format(message.scheduledAt.toDate())
+                    }
+                    Surface(
+                        color = if (isMine) MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.16f)
+                        else MaterialTheme.colorScheme.secondaryContainer,
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 6.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.ScheduleSend,
+                                    contentDescription = "Scheduled",
+                                    tint = if (isMine) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSecondaryContainer,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Text(
+                                    text = "Scheduled · $fmt",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = if (isMine) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSecondaryContainer,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            if (isMine) {
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Surface(
+                                    onClick = onSendScheduledNow,
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = MaterialTheme.colorScheme.onPrimary,
+                                    modifier = Modifier.minimumInteractiveComponentSize()
+                                ) {
+                                    Text(
+                                        text = "Send Now",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
                 if (message.forwarded) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
@@ -200,7 +285,70 @@ fun MessageBubbleItem(
 
                 when (message.messageType) {
                     "image" -> {
-                        if (imageBitmap != null) {
+                        if (message.viewOnce) {
+                            val openedByRecipient = message.viewedBy.any { it != message.senderId }
+                            val alreadyViewedByMe = currentUserId in message.viewedBy
+                            val pillBg = if (isMine) {
+                                MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.16f)
+                            } else {
+                                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)
+                            }
+                            Surface(
+                                onClick = {
+                                    if (!isMine && !alreadyViewedByMe && message.mediaBase64.isNotBlank()) {
+                                        onOpenViewOnce(message)
+                                    } else {
+                                        onSelectToggle()
+                                    }
+                                },
+                                shape = RoundedCornerShape(14.dp),
+                                color = pillBg,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .minimumInteractiveComponentSize()
+                                    .testTag("view_once_pill_${message.id}")
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = if ((!isMine && alreadyViewedByMe) || (isMine && openedByRecipient)) {
+                                            Icons.Filled.VisibilityOff
+                                        } else {
+                                            Icons.Filled.PhotoCamera
+                                        },
+                                        contentDescription = "View-once photo",
+                                        tint = if (isMine) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = when {
+                                                isMine && openedByRecipient -> "View-Once Photo · Opened"
+                                                isMine -> "1️⃣ View-Once Photo Sent"
+                                                alreadyViewedByMe -> "💣 Opened · Photo expired"
+                                                else -> "1️⃣ View-Once Photo · Tap to view"
+                                            },
+                                            style = MaterialTheme.typography.labelLarge,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = if (isMine) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface
+                                        )
+                                        if (message.text.isNotBlank() && message.text != "Photo" && !alreadyViewedByMe) {
+                                            Text(
+                                                text = message.text,
+                                                style = MaterialTheme.typography.bodySmall,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                color = if (isMine) MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.85f)
+                                                else MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        } else if (imageBitmap != null) {
                             Image(
                                 bitmap = imageBitmap,
                                 contentDescription = "Shared photo",
@@ -444,6 +592,15 @@ fun MessageBubbleItem(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier.align(Alignment.End)
                 ) {
+                    if (isPendingScheduled) {
+                        Icon(
+                            imageVector = Icons.Filled.LockClock,
+                            contentDescription = "Scheduled message",
+                            tint = if (isMine) MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.72f)
+                            else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(12.dp)
+                        )
+                    }
                     if (message.expiresAt != null) {
                         Icon(
                             imageVector = Icons.Filled.Timer,
@@ -482,7 +639,7 @@ fun MessageBubbleItem(
                             MaterialTheme.colorScheme.onSurfaceVariant
                         }
                     )
-                    if (isMine) {
+                    if (isMine && !isPendingScheduled) {
                         Icon(
                             imageVector = if (isReadByPeers) Icons.Filled.DoneAll else Icons.Filled.Done,
                             contentDescription = if (isReadByPeers) "Read" else "Delivered",
@@ -545,12 +702,14 @@ fun MessageBubbleItem(
                             modifier = Modifier.size(20.dp)
                         )
                     }
-                    IconButton(onClick = onForward) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.Forward,
-                            contentDescription = "Forward",
-                            modifier = Modifier.size(20.dp)
-                        )
+                    if (!message.viewOnce) {
+                        IconButton(onClick = onForward) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.Forward,
+                                contentDescription = "Forward",
+                                modifier = Modifier.size(20.dp)
+                            )
+                        }
                     }
                     val starred = currentUserId in message.starredBy
                     IconButton(
@@ -564,31 +723,29 @@ fun MessageBubbleItem(
                             modifier = Modifier.size(20.dp)
                         )
                     }
-                    if (isMine) {
-                        if (message.messageType == "text") {
-                            IconButton(
-                                onClick = onEdit,
-                                modifier = Modifier.testTag("edit_message_button")
-                            ) {
-                                Icon(
-                                    imageVector = Icons.Filled.Edit,
-                                    contentDescription = "Edit message",
-                                    tint = MaterialTheme.colorScheme.secondary,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                            }
-                        }
+                    if (isMine && message.messageType == "text") {
                         IconButton(
-                            onClick = onDelete,
-                            modifier = Modifier.testTag("delete_message_button")
+                            onClick = onEdit,
+                            modifier = Modifier.testTag("edit_message_button")
                         ) {
                             Icon(
-                                imageVector = Icons.Filled.DeleteOutline,
-                                contentDescription = "Delete message",
-                                tint = MaterialTheme.colorScheme.error,
+                                imageVector = Icons.Filled.Edit,
+                                contentDescription = "Edit message",
+                                tint = MaterialTheme.colorScheme.secondary,
                                 modifier = Modifier.size(20.dp)
                             )
                         }
+                    }
+                    IconButton(
+                        onClick = { if (isMine) onDelete() else onDeleteForMe() },
+                        modifier = Modifier.testTag("delete_message_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.DeleteOutline,
+                            contentDescription = if (isMine) "Delete message" else "Delete for me",
+                            tint = MaterialTheme.colorScheme.error,
+                            modifier = Modifier.size(20.dp)
+                        )
                     }
                 }
             }
@@ -599,6 +756,7 @@ fun MessageBubbleItem(
 @Composable
 fun FullScreenImageDialog(
     base64: String,
+    subtitle: String = "",
     onDismiss: () -> Unit
 ) {
     val bitmap = remember(base64) { ChatgramMediaHelper.decodeBase64ToImageBitmap(base64) }
@@ -625,6 +783,22 @@ fun FullScreenImageDialog(
                     .fillMaxSize()
                     .padding(16.dp)
             )
+            if (subtitle.isNotBlank()) {
+                Surface(
+                    shape = RoundedCornerShape(16.dp),
+                    color = Color.Black.copy(alpha = 0.65f),
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .padding(20.dp)
+                ) {
+                    Text(
+                        text = subtitle,
+                        style = MaterialTheme.typography.labelLarge,
+                        color = Color.White,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                    )
+                }
+            }
             IconButton(
                 onClick = onDismiss,
                 modifier = Modifier

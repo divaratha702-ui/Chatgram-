@@ -1,7 +1,7 @@
 package com.example.ui
 
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -13,16 +13,17 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Block
@@ -52,12 +53,11 @@ import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -66,6 +66,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
@@ -73,11 +74,11 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.example.R
 import com.example.data.BroadcastAnnouncement
 import com.example.data.ChatPreference
 import com.example.data.ChatRoom
-import com.example.data.MomentPost
 import com.example.data.PublicProfile
 import com.example.data.UiState
 import com.example.data.UserAccount
@@ -88,21 +89,20 @@ fun ChatsScreen(
     userAccount: UserAccount?,
     chatsState: UiState<List<ChatRoom>>,
     chatPrefsMap: Map<String, ChatPreference>,
-    momentsState: UiState<List<MomentPost>>,
     announcements: List<BroadcastAnnouncement>,
     searchedProfile: PublicProfile?,
     searchError: String?,
+    lockedChatsUnlocked: Boolean,
+    onRequestUnlockLockedChats: () -> Unit,
+    onLockLockedFolder: () -> Unit,
     onLookupId: (String) -> Unit,
     onClearLookup: () -> Unit,
     onStartDirectChat: (String) -> Unit,
     onOpenChat: (String) -> Unit,
     onOpenNewChatSheet: () -> Unit,
-    onOpenMomentComposer: () -> Unit,
-    onViewMoment: (MomentPost) -> Unit,
     onOpenAnnouncements: () -> Unit,
     onTogglePin: (String, Boolean) -> Unit,
     onToggleMute: (String, Boolean) -> Unit,
-    onToggleLock: (String, Boolean) -> Unit,
     onDeleteChat: (ChatRoom) -> Unit,
     onDeleteAllChats: () -> Unit,
     onLockNow: () -> Unit
@@ -145,7 +145,7 @@ fun ChatsScreen(
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(start = 20.dp, end = 8.dp, top = 12.dp, bottom = 10.dp),
+                        .padding(start = 20.dp, end = 8.dp, top = 12.dp, bottom = 6.dp),
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -242,7 +242,7 @@ fun ChatsScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 16.dp)
-                            .padding(bottom = 10.dp)
+                            .padding(bottom = 8.dp)
                             .testTag("announcement_banner")
                     ) {
                         Row(
@@ -278,103 +278,90 @@ fun ChatsScreen(
                     }
                 }
 
-                // Stories / Moments Strip
-                val moments = (momentsState as? UiState.Success)?.data.orEmpty()
-                LazyRow(
-                    contentPadding = PaddingValues(horizontal = 16.dp),
-                    horizontalArrangement = Arrangement.spacedBy(14.dp),
-                    modifier = Modifier.padding(bottom = 10.dp)
+                // Compact Search Pill
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp)
+                        .heightIn(min = 48.dp),
+                    contentAlignment = Alignment.Center
                 ) {
-                    item(key = "add_moment") {
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
+                    Surface(
+                        shape = RoundedCornerShape(19.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(38.dp)
+                    ) {
+                        Row(
                             modifier = Modifier
-                                .clip(RoundedCornerShape(16.dp))
-                                .clickable(onClick = onOpenMomentComposer)
-                                .padding(4.dp)
-                                .testTag("story_add_moment")
+                                .fillMaxSize()
+                                .padding(start = 12.dp, end = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically
                         ) {
+                            Icon(
+                                imageVector = Icons.Filled.Search,
+                                contentDescription = "Search",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp)
+                            )
+                            Spacer(modifier = Modifier.width(8.dp))
                             Box(
-                                modifier = Modifier
-                                    .size(54.dp)
-                                    .clip(CircleShape)
-                                    .background(MaterialTheme.colorScheme.primaryContainer),
-                                contentAlignment = Alignment.Center
+                                modifier = Modifier.weight(1f),
+                                contentAlignment = Alignment.CenterStart
                             ) {
-                                Icon(
-                                    imageVector = Icons.Filled.Add,
-                                    contentDescription = "Share a moment",
-                                    tint = MaterialTheme.colorScheme.onPrimaryContainer
+                                if (searchQuery.isEmpty()) {
+                                    Text(
+                                        text = "Search chats or @id",
+                                        style = MaterialTheme.typography.bodyMedium.copy(fontSize = 14.sp),
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                BasicTextField(
+                                    value = searchQuery,
+                                    onValueChange = {
+                                        searchQuery = it
+                                        if (it.isBlank()) onClearLookup()
+                                    },
+                                    singleLine = true,
+                                    textStyle = MaterialTheme.typography.bodyMedium.copy(
+                                        fontSize = 14.sp,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    ),
+                                    cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("search_chats_input")
                                 )
                             }
-                            Spacer(modifier = Modifier.height(6.dp))
-                            Text(
-                                text = "Your Vibe",
-                                style = MaterialTheme.typography.labelSmall,
-                                maxLines = 1
-                            )
-                        }
-                    }
-                    items(moments.take(12), key = { it.id }) { moment ->
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            modifier = Modifier
-                                .width(64.dp)
-                                .clip(RoundedCornerShape(16.dp))
-                                .clickable { onViewMoment(moment) }
-                                .padding(4.dp)
-                        ) {
-                            ChatgramAvatar(
-                                emoji = moment.authorEmoji,
-                                accentIndex = moment.gradientIndex,
-                                size = 48.dp,
-                                hasRing = true
-                            )
-                            Spacer(modifier = Modifier.height(6.dp))
-                            Text(
-                                text = moment.authorName.substringBefore(" "),
-                                style = MaterialTheme.typography.labelSmall,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
+                            if (searchQuery.isNotEmpty()) {
+                                Box(
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .size(28.dp)
+                                        .clip(CircleShape)
+                                        .clickable {
+                                            searchQuery = ""
+                                            onClearLookup()
+                                        },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Close,
+                                        contentDescription = "Clear search",
+                                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                            }
                         }
                     }
                 }
 
-                // Search bar (filters chats + Instagram-style @id lookup)
-                OutlinedTextField(
-                    value = searchQuery,
-                    onValueChange = {
-                        searchQuery = it
-                        if (it.isBlank()) onClearLookup()
-                    },
-                    placeholder = { Text("Search chats or @id") },
-                    leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
-                    trailingIcon = {
-                        if (searchQuery.isNotEmpty()) {
-                            IconButton(onClick = {
-                                searchQuery = ""
-                                onClearLookup()
-                            }) {
-                                Icon(Icons.Filled.Close, contentDescription = "Clear search")
-                            }
-                        }
-                    },
-                    singleLine = true,
-                    shape = RoundedCornerShape(22.dp),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        unfocusedContainerColor = MaterialTheme.colorScheme.surface,
-                        focusedContainerColor = MaterialTheme.colorScheme.surface
-                    ),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 16.dp)
-                        .testTag("search_chats_input")
-                )
-
                 // Instagram-style @id quick search action & result card
                 if (looksLikeHandleSearch) {
-                    Spacer(modifier = Modifier.height(8.dp))
+                    Spacer(modifier = Modifier.height(6.dp))
                     Surface(
                         onClick = { onLookupId(cleanIdCandidate) },
                         shape = RoundedCornerShape(14.dp),
@@ -460,15 +447,15 @@ fun ChatsScreen(
                     }
                 }
 
-                // Filter chips
+                // Filter chips (Locked chats are intentionally hidden inside the Locked Chats folder)
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .horizontalScroll(rememberScrollState())
-                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                        .padding(horizontal = 16.dp, vertical = 6.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    listOf("All", "Unread", "Pinned", "Locked", "Direct", "Groups").forEach { filter ->
+                    listOf("All", "Unread", "Pinned", "Direct", "Groups").forEach { filter ->
                         FilterChip(
                             selected = activeFilter == filter,
                             onClick = { activeFilter = filter },
@@ -504,15 +491,18 @@ fun ChatsScreen(
                     }
 
                     is UiState.Success -> {
-                        val filtered = remember(chatsState.data, chatPrefsMap, searchQuery, activeFilter, currentUserId) {
+                        val lockedRooms = remember(chatsState.data, chatPrefsMap) {
+                            chatsState.data.filter { chatPrefsMap[it.id]?.locked == true }
+                        }
+                        val unlockedFiltered = remember(chatsState.data, chatPrefsMap, searchQuery, activeFilter, currentUserId) {
                             chatsState.data
                                 .filter { room ->
                                     val pref = chatPrefsMap[room.id]
+                                    if (pref?.locked == true) return@filter false
                                     val unread = room.unreadCounts[currentUserId] ?: 0L
                                     val matchesFilter = when (activeFilter) {
                                         "Unread" -> unread > 0L
                                         "Pinned" -> pref?.pinned == true
-                                        "Locked" -> pref?.locked == true
                                         "Direct" -> room.roomType == "direct"
                                         "Groups" -> room.roomType == "group"
                                         else -> true
@@ -520,7 +510,7 @@ fun ChatsScreen(
                                     val resolvedName = resolveChatTitle(room, currentUserId)
                                     val matchesQuery = searchQuery.isBlank() ||
                                         resolvedName.contains(searchQuery, ignoreCase = true) ||
-                                        (pref?.locked != true && room.lastMessageText.contains(searchQuery, ignoreCase = true)) ||
+                                        room.lastMessageText.contains(searchQuery, ignoreCase = true) ||
                                         room.participantHandles.values.any { it.contains(cleanIdCandidate, ignoreCase = true) }
                                     matchesFilter && matchesQuery
                                 }
@@ -529,7 +519,7 @@ fun ChatsScreen(
                                 }
                         }
 
-                        if (filtered.isEmpty()) {
+                        if (unlockedFiltered.isEmpty() && lockedRooms.isEmpty()) {
                             Column(
                                 modifier = Modifier
                                     .fillMaxSize()
@@ -567,7 +557,98 @@ fun ChatsScreen(
                                 verticalArrangement = Arrangement.spacedBy(10.dp),
                                 modifier = Modifier.fillMaxSize()
                             ) {
-                                items(filtered, key = { it.id }) { room ->
+                                if (lockedRooms.isNotEmpty() && searchQuery.isBlank()) {
+                                    item(key = "locked_chats_folder") {
+                                        Surface(
+                                            onClick = {
+                                                if (lockedChatsUnlocked) onLockLockedFolder()
+                                                else onRequestUnlockLockedChats()
+                                            },
+                                            shape = RoundedCornerShape(18.dp),
+                                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.75f),
+                                            border = BorderStroke(
+                                                1.dp,
+                                                MaterialTheme.colorScheme.primary.copy(alpha = 0.25f)
+                                            ),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .testTag("locked_chats_folder_row")
+                                        ) {
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.SpaceBetween
+                                            ) {
+                                                Row(
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                                ) {
+                                                    Surface(
+                                                        shape = CircleShape,
+                                                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
+                                                        modifier = Modifier.size(38.dp)
+                                                    ) {
+                                                        Box(contentAlignment = Alignment.Center) {
+                                                            Icon(
+                                                                imageVector = if (lockedChatsUnlocked) Icons.Filled.LockOpen else Icons.Filled.Lock,
+                                                                contentDescription = "Locked chats",
+                                                                tint = MaterialTheme.colorScheme.primary,
+                                                                modifier = Modifier.size(20.dp)
+                                                            )
+                                                        }
+                                                    }
+                                                    Column {
+                                                        Text(
+                                                            text = "Locked Chats (${lockedRooms.size})",
+                                                            style = MaterialTheme.typography.titleSmall,
+                                                            fontWeight = FontWeight.Bold
+                                                        )
+                                                        Text(
+                                                            text = if (lockedChatsUnlocked) "Tap to hide folder"
+                                                            else "Tap to unlock with PIN or Biometric",
+                                                            style = MaterialTheme.typography.bodySmall,
+                                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                        )
+                                                    }
+                                                }
+                                                Text(
+                                                    text = if (lockedChatsUnlocked) "Hide" else "Open",
+                                                    style = MaterialTheme.typography.labelLarge,
+                                                    color = MaterialTheme.colorScheme.primary,
+                                                    fontWeight = FontWeight.SemiBold
+                                                )
+                                            }
+                                        }
+                                    }
+
+                                    if (lockedChatsUnlocked) {
+                                        items(lockedRooms, key = { "locked_${it.id}" }) { room ->
+                                            val pref = chatPrefsMap[room.id]
+                                            val peerId = if (room.roomType == "direct" && room.participantIds.size == 2) {
+                                                room.participantIds.firstOrNull { it != currentUserId }
+                                            } else null
+                                            val isBlocked = peerId != null && peerId in blockedIds
+
+                                            ChatRoomCard(
+                                                room = room,
+                                                currentUserId = currentUserId,
+                                                isPinned = pref?.pinned == true,
+                                                isMuted = pref?.muted == true,
+                                                isLocked = true,
+                                                isBlocked = isBlocked,
+                                                unreadCount = room.unreadCounts[currentUserId] ?: 0L,
+                                                onClick = { onOpenChat(room.id) },
+                                                onTogglePin = { onTogglePin(room.id, !(pref?.pinned ?: false)) },
+                                                onToggleMute = { onToggleMute(room.id, !(pref?.muted ?: false)) },
+                                                onDeleteRequest = { roomPendingDelete = room }
+                                            )
+                                        }
+                                    }
+                                }
+
+                                items(unlockedFiltered, key = { it.id }) { room ->
                                     val pref = chatPrefsMap[room.id]
                                     val peerId = if (room.roomType == "direct" && room.participantIds.size == 2) {
                                         room.participantIds.firstOrNull { it != currentUserId }
@@ -579,13 +660,12 @@ fun ChatsScreen(
                                         currentUserId = currentUserId,
                                         isPinned = pref?.pinned == true,
                                         isMuted = pref?.muted == true,
-                                        isLocked = pref?.locked == true,
+                                        isLocked = false,
                                         isBlocked = isBlocked,
                                         unreadCount = room.unreadCounts[currentUserId] ?: 0L,
                                         onClick = { onOpenChat(room.id) },
                                         onTogglePin = { onTogglePin(room.id, !(pref?.pinned ?: false)) },
                                         onToggleMute = { onToggleMute(room.id, !(pref?.muted ?: false)) },
-                                        onToggleLock = { onToggleLock(room.id, !(pref?.locked ?: false)) },
                                         onDeleteRequest = { roomPendingDelete = room }
                                     )
                                 }
@@ -669,7 +749,6 @@ private fun ChatRoomCard(
     onClick: () -> Unit,
     onTogglePin: () -> Unit,
     onToggleMute: () -> Unit,
-    onToggleLock: () -> Unit,
     onDeleteRequest: () -> Unit
 ) {
     val displayTitle = resolveChatTitle(room, currentUserId)
@@ -803,7 +882,6 @@ private fun ChatRoomCard(
                 ) {
                     Text(
                         text = when {
-                            isLocked -> "🔒 Locked chat — tap to unlock"
                             someoneTyping -> "typing…"
                             room.lastMessageSenderName.isNotBlank() && room.roomType == "group" ->
                                 "${room.lastMessageSenderName}: ${room.lastMessageText}"
@@ -811,7 +889,6 @@ private fun ChatRoomCard(
                         },
                         style = MaterialTheme.typography.bodyMedium,
                         color = when {
-                            isLocked -> MaterialTheme.colorScheme.secondary
                             someoneTyping -> MaterialTheme.colorScheme.primary
                             else -> MaterialTheme.colorScheme.onSurfaceVariant
                         },
@@ -900,19 +977,6 @@ private fun ChatRoomCard(
                         onClick = {
                             cardMenuExpanded = false
                             onToggleMute()
-                        }
-                    )
-                    DropdownMenuItem(
-                        text = { Text(if (isLocked) "Unlock Chat" else "Lock Chat") },
-                        leadingIcon = {
-                            Icon(
-                                if (isLocked) Icons.Filled.LockOpen else Icons.Filled.Lock,
-                                contentDescription = null
-                            )
-                        },
-                        onClick = {
-                            cardMenuExpanded = false
-                            onToggleLock()
                         }
                     )
                     DropdownMenuItem(

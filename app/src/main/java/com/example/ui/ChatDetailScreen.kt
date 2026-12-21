@@ -1,6 +1,7 @@
 package com.example.ui
 
 import android.Manifest
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import androidx.activity.compose.BackHandler
@@ -9,6 +10,7 @@ import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -19,13 +21,15 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -42,6 +46,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DeleteForever
 import androidx.compose.material.icons.filled.DeleteSweep
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Group
 import androidx.compose.material.icons.filled.Lock
@@ -53,6 +58,7 @@ import androidx.compose.material.icons.filled.NotificationsOff
 import androidx.compose.material.icons.filled.PhotoCamera
 import androidx.compose.material.icons.filled.Poll
 import androidx.compose.material.icons.filled.PushPin
+import androidx.compose.material.icons.filled.ScheduleSend
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Timer
@@ -89,7 +95,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -99,6 +104,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
+import androidx.core.content.FileProvider
 import com.example.R
 import com.example.data.ChatMessage
 import com.example.data.ChatPreference
@@ -110,10 +116,16 @@ import com.example.media.ChatgramMediaHelper
 import com.example.media.VoiceNotePlayer
 import com.example.media.VoiceNoteRecorder
 import com.example.ui.theme.OnlineGreen
+import com.google.firebase.Timestamp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Date
+import java.util.Locale
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -126,11 +138,14 @@ fun ChatDetailScreen(
     isPeerBlocked: Boolean,
     messagesState: UiState<List<ChatMessage>>,
     onBack: () -> Unit,
-    onSendMessage: (ChatRoom, String, ChatMessage?) -> Unit,
-    onSendMediaMessage: (ChatRoom, String, String, String, String, String, Long, ChatMessage?) -> Unit,
+    onSendMessage: (ChatRoom, String, ChatMessage?, Timestamp?) -> Unit,
+    onSendScheduledNow: (ChatRoom, ChatMessage) -> Unit,
+    onSendMediaMessage: (ChatRoom, String, String, String, String, String, Long, ChatMessage?, Boolean) -> Unit,
+    onMarkViewOnceViewed: (String, ChatMessage) -> Unit,
     onEditMessage: (ChatRoom, ChatMessage, String, Boolean) -> Unit,
     onToggleReaction: (String, ChatMessage, String) -> Unit,
     onDeleteMessage: (String, String) -> Unit,
+    onDeleteMessageForMe: (String, ChatMessage) -> Unit,
     onForwardRequest: (ChatMessage) -> Unit,
     onClearMessages: (ChatRoom) -> Unit,
     onDeleteChat: (ChatRoom) -> Unit,
@@ -161,15 +176,19 @@ fun ChatDetailScreen(
     var editingMessage by remember { mutableStateOf<ChatMessage?>(null) }
     var selectedMessageId by remember { mutableStateOf<String?>(null) }
     var menuExpanded by remember { mutableStateOf(false) }
+    var photoMenuExpanded by remember { mutableStateOf(false) }
+    var pendingViewOncePhoto by remember { mutableStateOf(false) }
     var confirmClearMessages by remember { mutableStateOf(false) }
     var confirmDeleteChat by remember { mutableStateOf(false) }
     var showPollDialog by remember { mutableStateOf(false) }
     var showDisappearingDialog by remember { mutableStateOf(false) }
     var showStarredSheet by remember { mutableStateOf(false) }
+    var showScheduleDialog by remember { mutableStateOf(false) }
 
     var showSearchBar by remember { mutableStateOf(false) }
     var messageSearchQuery by remember { mutableStateOf("") }
     var fullscreenImageBase64 by remember { mutableStateOf<String?>(null) }
+    var fullscreenViewOnceMessage by remember { mutableStateOf<ChatMessage?>(null) }
 
     val voiceRecorder = remember(context) { VoiceNoteRecorder(context) }
     val voicePlayer = remember(context) { VoiceNotePlayer(context) }
@@ -195,7 +214,7 @@ fun ChatDetailScreen(
                     isRecordingVoice = false
                     val encoded = withContext(Dispatchers.IO) { voiceRecorder.stopAndEncode() }
                     encoded.onSuccess { (b64, dur) ->
-                        onSendMediaMessage(room, "Voice note (${dur}s)", "audio", b64, "voice.m4a", "audio/mp4", dur, replyingTo)
+                        onSendMediaMessage(room, "Voice note (${dur}s)", "audio", b64, "voice.m4a", "audio/mp4", dur, replyingTo, false)
                         replyingTo = null
                     }.onFailure {
                         onNotify(it.localizedMessage ?: "Voice note failed")
@@ -221,17 +240,19 @@ fun ChatDetailScreen(
         contract = ActivityResultContracts.PickVisualMedia()
     ) { uri: Uri? ->
         val targetRoom = room ?: return@rememberLauncherForActivityResult
+        val isViewOnce = pendingViewOncePhoto
+        pendingViewOncePhoto = false
         if (uri != null) {
             scope.launch {
                 val res = withContext(Dispatchers.IO) {
                     ChatgramMediaHelper.compressImageUriToBase64(context, uri, maxDimension = 720)
                 }
                 res.onSuccess { b64 ->
-                    val caption = draft.trim().ifBlank { "Photo" }
+                    val caption = draft.trim().ifBlank { if (isViewOnce) "View-Once Photo" else "Photo" }
                     draft = ""
                     val reply = replyingTo
                     replyingTo = null
-                    onSendMediaMessage(targetRoom, caption, "image", b64, "photo.jpg", "image/jpeg", 0L, reply)
+                    onSendMediaMessage(targetRoom, caption, "image", b64, "photo.jpg", "image/jpeg", 0L, reply, isViewOnce)
                 }.onFailure {
                     onNotify(it.localizedMessage ?: "Could not process image")
                 }
@@ -259,7 +280,8 @@ fun ChatDetailScreen(
                         payload.fileName,
                         payload.mimeType,
                         0L,
-                        reply
+                        reply,
+                        false
                     )
                 }.onFailure {
                     onNotify(it.localizedMessage ?: "Could not attach document")
@@ -322,6 +344,52 @@ fun ChatDetailScreen(
         "$baseSubtitle$timerSuffix"
     } else {
         baseSubtitle
+    }
+
+    fun exportChatHistory() {
+        val targetRoom = room ?: return
+        if (allMessages.isEmpty()) {
+            onNotify("No messages to export")
+            return
+        }
+        scope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching {
+                    val fmt = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault())
+                    val sb = StringBuilder()
+                    sb.appendLine("Chatgram Export: $title")
+                    sb.appendLine("Exported on: ${fmt.format(Date())}")
+                    sb.appendLine("====================================")
+                    allMessages.forEach { msg ->
+                        val dateStr = msg.createdAt?.toDate()?.let { fmt.format(it) } ?: "Recent"
+                        val body = when {
+                            msg.viewOnce -> "[View-Once Photo]"
+                            msg.messageType == "image" -> "[Photo] ${msg.text}"
+                            msg.messageType == "audio" -> "[Voice Note ${msg.mediaDurationSec}s]"
+                            msg.messageType == "file" -> "[File: ${msg.fileName}]"
+                            msg.messageType == "poll" -> "[Poll] ${msg.text}"
+                            else -> msg.text
+                        }
+                        sb.appendLine("[$dateStr] ${msg.senderName}: $body")
+                    }
+                    val dir = File(context.cacheDir, "exports").apply { mkdirs() }
+                    val file = File(dir, "chatgram_${targetRoom.id}.txt")
+                    file.writeText(sb.toString())
+                    FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+                }
+            }
+            result.onSuccess { uri ->
+                val shareIntent = Intent(Intent.ACTION_SEND).apply {
+                    type = "text/plain"
+                    putExtra(Intent.EXTRA_SUBJECT, "Chatgram Export - $title")
+                    putExtra(Intent.EXTRA_STREAM, uri)
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+                context.startActivity(Intent.createChooser(shareIntent, "Export Chat"))
+            }.onFailure {
+                onNotify(it.localizedMessage ?: "Export failed")
+            }
+        }
     }
 
     Scaffold(
@@ -462,6 +530,14 @@ fun ChatDetailScreen(
                                     onClick = {
                                         menuExpanded = false
                                         showPollDialog = true
+                                    }
+                                )
+                                DropdownMenuItem(
+                                    text = { Text("Export Chat (.txt)") },
+                                    leadingIcon = { Icon(Icons.Filled.Download, contentDescription = null) },
+                                    onClick = {
+                                        menuExpanded = false
+                                        exportChatHistory()
                                     }
                                 )
                                 val starredCount = allMessages.count { currentUserId in it.starredBy }
@@ -709,7 +785,18 @@ fun ChatDetailScreen(
                                                     room?.id?.let { onDeleteMessage(it, msg.id) }
                                                     selectedMessageId = null
                                                 },
+                                                onDeleteForMe = {
+                                                    room?.id?.let { onDeleteMessageForMe(it, msg) }
+                                                    selectedMessageId = null
+                                                },
                                                 onOpenImage = { b64 -> fullscreenImageBase64 = b64 },
+                                                onOpenViewOnce = { viewOnceMsg ->
+                                                    fullscreenViewOnceMessage = viewOnceMsg
+                                                    room?.id?.let { onMarkViewOnceViewed(it, viewOnceMsg) }
+                                                },
+                                                onSendScheduledNow = {
+                                                    room?.let { onSendScheduledNow(it, msg) }
+                                                },
                                                 onToggleVoicePlay = {
                                                     voicePlayer.togglePlayback(msg.id, msg.mediaBase64) { activeId ->
                                                         playingVoiceId = activeId
@@ -733,14 +820,13 @@ fun ChatDetailScreen(
                         }
                     }
 
-                    // Bottom Composer or Blocked Banner
+                    // Bottom Composer (uses union of navigationBars + ime to avoid double padding gaps)
                     Surface(
                         color = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
                         tonalElevation = 3.dp,
                         modifier = Modifier
                             .fillMaxWidth()
-                            .imePadding()
-                            .navigationBarsPadding()
+                            .windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime))
                     ) {
                         if (isPeerBlocked && otherPeerId != null) {
                             Row(
@@ -899,7 +985,8 @@ fun ChatDetailScreen(
                                                             "voice.m4a",
                                                             "audio/mp4",
                                                             dur,
-                                                            reply
+                                                            reply,
+                                                            false
                                                         )
                                                     }.onFailure {
                                                         onNotify(it.localizedMessage ?: "Voice note failed")
@@ -926,16 +1013,43 @@ fun ChatDetailScreen(
                                         horizontalArrangement = Arrangement.spacedBy(4.dp),
                                         modifier = Modifier.fillMaxWidth()
                                     ) {
-                                        IconButton(
-                                            onClick = {
-                                                photoPickerLauncher.launch(
-                                                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                        Box {
+                                            IconButton(
+                                                onClick = { photoMenuExpanded = true },
+                                                enabled = room != null,
+                                                modifier = Modifier.testTag("photo_options_button")
+                                            ) {
+                                                Icon(Icons.Filled.PhotoCamera, contentDescription = "Send Photo")
+                                            }
+                                            DropdownMenu(
+                                                expanded = photoMenuExpanded,
+                                                onDismissRequest = { photoMenuExpanded = false }
+                                            ) {
+                                                DropdownMenuItem(
+                                                    text = { Text("Send Photo") },
+                                                    leadingIcon = { Icon(Icons.Filled.PhotoCamera, contentDescription = null) },
+                                                    onClick = {
+                                                        photoMenuExpanded = false
+                                                        pendingViewOncePhoto = false
+                                                        photoPickerLauncher.launch(
+                                                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                                        )
+                                                    }
                                                 )
-                                            },
-                                            enabled = room != null
-                                        ) {
-                                            Icon(Icons.Filled.PhotoCamera, contentDescription = "Send Photo")
+                                                DropdownMenuItem(
+                                                    text = { Text("View-Once Photo (1️⃣)") },
+                                                    leadingIcon = { Icon(Icons.Filled.Timer, contentDescription = null) },
+                                                    onClick = {
+                                                        photoMenuExpanded = false
+                                                        pendingViewOncePhoto = true
+                                                        photoPickerLauncher.launch(
+                                                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                                        )
+                                                    }
+                                                )
+                                            }
                                         }
+
                                         AnimatedVisibility(visible = draft.isBlank()) {
                                             Row(verticalAlignment = Alignment.CenterVertically) {
                                                 IconButton(
@@ -973,6 +1087,19 @@ fun ChatDetailScreen(
                                         )
 
                                         val isEditing = editingMessage != null
+                                        if (draft.isNotBlank() && !isEditing) {
+                                            IconButton(
+                                                onClick = { showScheduleDialog = true },
+                                                enabled = room != null,
+                                                modifier = Modifier.testTag("schedule_message_button")
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Filled.ScheduleSend,
+                                                    contentDescription = "Schedule message",
+                                                    tint = MaterialTheme.colorScheme.secondary
+                                                )
+                                            }
+                                        }
                                         if (draft.isNotBlank() || isEditing) {
                                             Surface(
                                                 onClick = {
@@ -988,7 +1115,7 @@ fun ChatDetailScreen(
                                                             val isLatest = editTarget.id == allMessages.lastOrNull()?.id
                                                             onEditMessage(room, editTarget, msgText, isLatest)
                                                         } else {
-                                                            onSendMessage(room, msgText, reply)
+                                                            onSendMessage(room, msgText, reply, null)
                                                         }
                                                     }
                                                 },
@@ -1061,6 +1188,78 @@ fun ChatDetailScreen(
         FullScreenImageDialog(
             base64 = b64,
             onDismiss = { fullscreenImageBase64 = null }
+        )
+    }
+
+    fullscreenViewOnceMessage?.let { viewOnceMsg ->
+        FullScreenImageDialog(
+            base64 = viewOnceMsg.mediaBase64,
+            subtitle = "1️⃣ View-Once Photo",
+            onDismiss = { fullscreenViewOnceMessage = null }
+        )
+    }
+
+    if (showScheduleDialog && room != null && draft.isNotBlank()) {
+        val tomorrow9AmMs = remember {
+            Calendar.getInstance().apply {
+                add(Calendar.DAY_OF_YEAR, 1)
+                set(Calendar.HOUR_OF_DAY, 9)
+                set(Calendar.MINUTE, 0)
+                set(Calendar.SECOND, 0)
+                set(Calendar.MILLISECOND, 0)
+            }.timeInMillis
+        }
+        val options = remember(tomorrow9AmMs) {
+            val now = System.currentTimeMillis()
+            listOf(
+                "In 5 minutes" to (now + 5 * 60_000L),
+                "In 15 minutes" to (now + 15 * 60_000L),
+                "In 1 hour" to (now + 60 * 60_000L),
+                "In 3 hours" to (now + 3 * 60 * 60_000L),
+                "Tomorrow at 9:00 AM" to tomorrow9AmMs
+            )
+        }
+        AlertDialog(
+            onDismissRequest = { showScheduleDialog = false },
+            icon = { Icon(Icons.Filled.ScheduleSend, contentDescription = null) },
+            title = { Text("Schedule Message") },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "\"${draft.trim().take(80)}\"",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    options.forEach { (label, targetMs) ->
+                        Surface(
+                            onClick = {
+                                val msgText = draft
+                                val reply = replyingTo
+                                draft = ""
+                                replyingTo = null
+                                showScheduleDialog = false
+                                onTypingChanged(room.id, false)
+                                onSendMessage(room, msgText, reply, Timestamp(Date(targetMs)))
+                            },
+                            shape = RoundedCornerShape(12.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = label,
+                                style = MaterialTheme.typography.bodyMedium,
+                                fontWeight = FontWeight.Medium,
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp)
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showScheduleDialog = false }) {
+                    Text("Cancel")
+                }
+            }
         )
     }
 

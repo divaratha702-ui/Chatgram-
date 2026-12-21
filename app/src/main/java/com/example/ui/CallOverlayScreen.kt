@@ -1,17 +1,9 @@
 package com.example.ui
 
 import android.Manifest
-import android.annotation.SuppressLint
 import android.content.Context
 import android.content.pm.PackageManager
-import android.graphics.SurfaceTexture
-import android.hardware.camera2.CameraCaptureSession
-import android.hardware.camera2.CameraCharacteristics
-import android.hardware.camera2.CameraDevice
-import android.hardware.camera2.CameraManager
 import android.media.AudioManager
-import android.view.Surface
-import android.view.TextureView
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -27,7 +19,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
@@ -59,14 +50,22 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.CallSession
+import com.example.data.IceCandidateRecord
+import com.example.media.WebRtcCallManager
 import kotlinx.coroutines.delay
+import org.webrtc.SurfaceViewRenderer
 
 @Composable
 fun CallOverlayScreen(
     callSession: CallSession,
     currentUserId: String,
+    iceCandidates: List<IceCandidateRecord>,
     onAnswerCall: (CallSession) -> Unit,
+    onSaveOffer: (String, String) -> Unit,
+    onSaveAnswer: (String, String) -> Unit,
+    onSendIceCandidate: (String, List<String>, String, Int, String) -> Unit,
     onEndCall: (CallSession, Long, Boolean) -> Unit
 ) {
     val context = LocalContext.current
@@ -74,14 +73,20 @@ fun CallOverlayScreen(
         context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
     }
 
+    val isCaller = callSession.callerId == currentUserId
     val isIncomingRinging = callSession.status == "ringing" && callSession.calleeId == currentUserId
     val isActive = callSession.status == "active"
     val isVideo = callSession.callType == "video"
-    val peerName = if (callSession.callerId == currentUserId) callSession.calleeName else callSession.callerName
+    val peerName = if (isCaller) callSession.calleeName else callSession.callerName
 
     var micMuted by remember(callSession.id) { mutableStateOf(false) }
     var speakerOn by remember(callSession.id) { mutableStateOf(isVideo) }
     var elapsedSec by remember(callSession.id) { mutableLongStateOf(0L) }
+    var hasAudioPermission by remember {
+        mutableStateOf(
+            ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+        )
+    }
     var hasCameraPermission by remember {
         mutableStateOf(
             ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
@@ -91,6 +96,8 @@ fun CallOverlayScreen(
     val permissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions()
     ) { results ->
+        hasAudioPermission = results[Manifest.permission.RECORD_AUDIO] == true ||
+            ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
         hasCameraPermission = results[Manifest.permission.CAMERA] == true ||
             ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
     }
@@ -103,6 +110,71 @@ fun CallOverlayScreen(
         permissionLauncher.launch(perms.toTypedArray())
     }
 
+    val webRtcManager = remember(callSession.id, hasAudioPermission, hasCameraPermission) {
+        if (!hasAudioPermission) null
+        else WebRtcCallManager(
+            context = context,
+            isVideo = isVideo && hasCameraPermission,
+            onLocalOffer = { sdp -> onSaveOffer(callSession.id, sdp) },
+            onLocalAnswer = { sdp -> onSaveAnswer(callSession.id, sdp) },
+            onIceCandidateGenerated = { mid, mLine, candidate ->
+                onSendIceCandidate(callSession.id, callSession.participantIds, mid, mLine, candidate)
+            }
+        )
+    }
+
+    DisposableEffect(webRtcManager) {
+        onDispose { webRtcManager?.release() }
+    }
+
+    val rtcState by (webRtcManager?.connectionState?.collectAsStateWithLifecycle()
+        ?: remember { mutableStateOf("Connecting") })
+    val hasRemoteVideo by (webRtcManager?.hasRemoteVideo?.collectAsStateWithLifecycle()
+        ?: remember { mutableStateOf(false) })
+
+    var sentOffer by remember(callSession.id) { mutableStateOf(false) }
+    var appliedOffer by remember(callSession.id) { mutableStateOf(false) }
+    var appliedAnswer by remember(callSession.id) { mutableStateOf(false) }
+    val appliedIceIds = remember(callSession.id) { mutableSetOf<String>() }
+
+    // Caller creates WebRTC offer as soon as session starts
+    LaunchedEffect(webRtcManager, isCaller, callSession.offerSdp) {
+        val mgr = webRtcManager ?: return@LaunchedEffect
+        if (isCaller && callSession.offerSdp.isBlank() && !sentOffer) {
+            sentOffer = true
+            mgr.createAndSendOffer()
+        }
+    }
+
+    // Callee applies offer and emits answer once accepted (isActive)
+    LaunchedEffect(webRtcManager, isCaller, isActive, callSession.offerSdp) {
+        val mgr = webRtcManager ?: return@LaunchedEffect
+        if (!isCaller && isActive && callSession.offerSdp.isNotBlank() && !appliedOffer) {
+            appliedOffer = true
+            mgr.setRemoteOfferAndCreateAnswer(callSession.offerSdp)
+        }
+    }
+
+    // Caller applies callee's answer once received
+    LaunchedEffect(webRtcManager, isCaller, callSession.answerSdp) {
+        val mgr = webRtcManager ?: return@LaunchedEffect
+        if (isCaller && callSession.answerSdp.isNotBlank() && !appliedAnswer) {
+            appliedAnswer = true
+            mgr.setRemoteAnswer(callSession.answerSdp)
+        }
+    }
+
+    // Trickle remote ICE candidates into PeerConnection
+    LaunchedEffect(webRtcManager, iceCandidates.size) {
+        val mgr = webRtcManager ?: return@LaunchedEffect
+        iceCandidates.forEach { rec ->
+            if (rec.id !in appliedIceIds && rec.candidate.isNotBlank()) {
+                appliedIceIds.add(rec.id)
+                mgr.addRemoteIceCandidate(rec.sdpMid, rec.sdpMLineIndex.toInt(), rec.candidate)
+            }
+        }
+    }
+
     LaunchedEffect(isActive) {
         if (isActive) {
             while (true) {
@@ -113,22 +185,25 @@ fun CallOverlayScreen(
     }
 
     DisposableEffect(callSession.id) {
+        val prevMode = audioManager.mode
         @Suppress("DEPRECATION")
         val prevSpeaker = audioManager.isSpeakerphoneOn
         val prevMute = audioManager.isMicrophoneMute
+        audioManager.mode = AudioManager.MODE_IN_COMMUNICATION
         @Suppress("DEPRECATION")
         audioManager.isSpeakerphoneOn = isVideo
         onDispose {
             audioManager.isMicrophoneMute = prevMute
             @Suppress("DEPRECATION")
             audioManager.isSpeakerphoneOn = prevSpeaker
+            audioManager.mode = prevMode
         }
     }
 
     val statusLabel = when {
         isIncomingRinging -> if (isVideo) "Incoming Video Call" else "Incoming Voice Call"
         callSession.status == "ringing" -> "Ringing…"
-        isActive -> "%02d:%02d".format(elapsedSec / 60L, elapsedSec % 60L)
+        isActive -> "%02d:%02d · %s".format(elapsedSec / 60L, elapsedSec % 60L, rtcState)
         else -> callSession.status.replaceFirstChar { it.uppercase() }
     }
 
@@ -150,23 +225,23 @@ fun CallOverlayScreen(
         ) {
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
-                modifier = Modifier.padding(top = 24.dp)
+                modifier = Modifier.padding(top = 18.dp)
             ) {
                 Surface(
                     shape = CircleShape,
                     color = MaterialTheme.colorScheme.primary.copy(alpha = 0.24f),
-                    modifier = Modifier.size(92.dp)
+                    modifier = Modifier.size(84.dp)
                 ) {
                     Box(contentAlignment = Alignment.Center) {
                         Icon(
                             imageVector = if (isVideo) Icons.Filled.Videocam else Icons.Filled.Call,
                             contentDescription = null,
                             tint = Color.White,
-                            modifier = Modifier.size(40.dp)
+                            modifier = Modifier.size(38.dp)
                         )
                     }
                 }
-                Spacer(modifier = Modifier.height(18.dp))
+                Spacer(modifier = Modifier.height(14.dp))
                 Text(
                     text = peerName,
                     style = MaterialTheme.typography.headlineMedium,
@@ -181,24 +256,60 @@ fun CallOverlayScreen(
                 )
             }
 
-            if (isVideo && isActive && hasCameraPermission) {
-                Surface(
-                    shape = RoundedCornerShape(24.dp),
-                    color = Color.Black,
+            if (isVideo && isActive && hasCameraPermission && webRtcManager != null) {
+                Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(260.dp)
-                        .border(2.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.6f), RoundedCornerShape(24.dp))
+                        .height(290.dp)
                         .clip(RoundedCornerShape(24.dp))
+                        .background(Color.Black)
+                        .border(2.dp, Color.White.copy(alpha = 0.28f), RoundedCornerShape(24.dp))
                 ) {
-                    LocalCameraPreviewBox()
+                    AndroidView(
+                        factory = { ctx ->
+                            SurfaceViewRenderer(ctx).also { renderer ->
+                                webRtcManager.attachRemoteRenderer(renderer)
+                            }
+                        },
+                        modifier = Modifier.fillMaxSize()
+                    )
+                    if (!hasRemoteVideo) {
+                        Box(
+                            modifier = Modifier.fillMaxSize(),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = "Waiting for peer video…",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = Color(0xFFD8CCFF)
+                            )
+                        }
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(14.dp),
+                        color = Color.Black,
+                        modifier = Modifier
+                            .size(width = 96.dp, height = 132.dp)
+                            .align(Alignment.BottomEnd)
+                            .padding(10.dp)
+                            .border(1.dp, Color.White.copy(alpha = 0.5f), RoundedCornerShape(14.dp))
+                    ) {
+                        AndroidView(
+                            factory = { ctx ->
+                                SurfaceViewRenderer(ctx).also { renderer ->
+                                    webRtcManager.attachLocalRenderer(renderer)
+                                }
+                            },
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
                 }
             }
 
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 verticalArrangement = Arrangement.spacedBy(20.dp),
-                modifier = Modifier.padding(bottom = 20.dp)
+                modifier = Modifier.padding(bottom = 16.dp)
             ) {
                 if (!isIncomingRinging) {
                     Row(horizontalArrangement = Arrangement.spacedBy(24.dp)) {
@@ -209,6 +320,7 @@ fun CallOverlayScreen(
                             onClick = {
                                 micMuted = !micMuted
                                 audioManager.isMicrophoneMute = micMuted
+                                webRtcManager?.setAudioMuted(micMuted)
                             }
                         )
                         CallControlChip(
@@ -293,72 +405,4 @@ private fun CallControlChip(
         Spacer(modifier = Modifier.height(6.dp))
         Text(text = label, style = MaterialTheme.typography.labelSmall, color = Color(0xFFE5DEFF))
     }
-}
-
-@SuppressLint("MissingPermission")
-@Composable
-private fun LocalCameraPreviewBox() {
-    val context = LocalContext.current
-    var cameraDevice by remember { mutableStateOf<CameraDevice?>(null) }
-
-    DisposableEffect(Unit) {
-        onDispose {
-            try {
-                cameraDevice?.close()
-            } catch (_: Exception) {
-            }
-        }
-    }
-
-    AndroidView(
-        factory = { ctx ->
-            TextureView(ctx).apply {
-                surfaceTextureListener = object : TextureView.SurfaceTextureListener {
-                    override fun onSurfaceTextureAvailable(surfaceTexture: SurfaceTexture, width: Int, height: Int) {
-                        try {
-                            val manager = context.getSystemService(Context.CAMERA_SERVICE) as CameraManager
-                            val frontId = manager.cameraIdList.firstOrNull { id ->
-                                manager.getCameraCharacteristics(id)
-                                    .get(CameraCharacteristics.LENS_FACING) == CameraCharacteristics.LENS_FACING_FRONT
-                            } ?: manager.cameraIdList.firstOrNull() ?: return
-
-                            if (ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
-                                return
-                            }
-                            manager.openCamera(frontId, object : CameraDevice.StateCallback() {
-                                override fun onOpened(camera: CameraDevice) {
-                                    cameraDevice = camera
-                                    val surface = Surface(surfaceTexture)
-                                    val request = camera.createCaptureRequest(CameraDevice.TEMPLATE_PREVIEW).apply {
-                                        addTarget(surface)
-                                    }
-                                    @Suppress("DEPRECATION")
-                                    camera.createCaptureSession(
-                                        listOf(surface),
-                                        object : CameraCaptureSession.StateCallback() {
-                                            override fun onConfigured(session: CameraCaptureSession) {
-                                                try {
-                                                    session.setRepeatingRequest(request.build(), null, null)
-                                                } catch (_: Exception) {
-                                                }
-                                            }
-                                            override fun onConfigureFailed(session: CameraCaptureSession) {}
-                                        },
-                                        null
-                                    )
-                                }
-                                override fun onDisconnected(camera: CameraDevice) { camera.close() }
-                                override fun onError(camera: CameraDevice, error: Int) { camera.close() }
-                            }, null)
-                        } catch (_: Exception) {
-                        }
-                    }
-                    override fun onSurfaceTextureSizeChanged(st: SurfaceTexture, w: Int, h: Int) {}
-                    override fun onSurfaceTextureDestroyed(st: SurfaceTexture): Boolean = true
-                    override fun onSurfaceTextureUpdated(st: SurfaceTexture) {}
-                }
-            }
-        },
-        modifier = Modifier.fillMaxSize()
-    )
 }

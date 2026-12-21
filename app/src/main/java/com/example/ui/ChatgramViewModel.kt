@@ -11,10 +11,12 @@ import com.example.data.ChatPreference
 import com.example.data.ChatRoom
 import com.example.data.ChatWallpaper
 import com.example.data.ChatgramRepository
+import com.example.data.IceCandidateRecord
 import com.example.data.MomentPost
 import com.example.data.PublicProfile
 import com.example.data.UiState
 import com.example.data.UserAccount
+import com.google.firebase.Timestamp
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -158,25 +160,51 @@ class ChatgramViewModel(
             initialValue = UiState.Loading
         )
 
-    val activeCallSession: StateFlow<CallSession?> = userAccount
+    val callHistoryState: StateFlow<UiState<List<CallSession>>> = userAccount
         .flatMapLatest { account ->
             if (account?.approvalStatus == "approved") {
                 repository.observeCalls(currentUserId)
-                    .map { calls ->
-                        calls.firstOrNull { it.status == "ringing" || it.status == "active" }
+                    .map<List<CallSession>, UiState<List<CallSession>>> { UiState.Success(it) }
+                    .catch { error ->
+                        val root = unwrapFirestoreOrRethrow(error, "observeCallHistory")
+                        emit(UiState.Error(root.message ?: "Failed to load call history"))
                     }
             } else {
-                flowOf(null)
+                flowOf(UiState.Success(emptyList()))
             }
         }
-        .catch { error ->
-            unwrapFirestoreOrRethrow(error, "observeCalls")
-            emit(null)
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+            initialValue = UiState.Loading
+        )
+
+    val activeCallSession: StateFlow<CallSession?> = callHistoryState
+        .map { state ->
+            (state as? UiState.Success)?.data?.firstOrNull { it.status == "ringing" || it.status == "active" }
         }
         .stateIn(
             scope = viewModelScope,
             started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
             initialValue = null
+        )
+
+    val activeCallIceCandidates: StateFlow<List<IceCandidateRecord>> = activeCallSession
+        .flatMapLatest { call ->
+            if (call == null || (call.status != "ringing" && call.status != "active")) {
+                flowOf(emptyList())
+            } else {
+                repository.observeIceCandidates(call.id, currentUserId)
+            }
+        }
+        .catch { error ->
+            unwrapFirestoreOrRethrow(error, "observeIceCandidates")
+            emit(emptyList())
+        }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+            initialValue = emptyList()
         )
 
     val announcementsState: StateFlow<UiState<List<BroadcastAnnouncement>>> = userAccount
@@ -395,6 +423,14 @@ class ChatgramViewModel(
     fun toggleDarkTheme(enabled: Boolean) {
         viewModelScope.launch {
             repository.updateDarkTheme(enabled)
+        }
+    }
+
+    fun updateThemeAppearance(darkTheme: Boolean, themeColorIndex: Long) {
+        viewModelScope.launch {
+            repository.updateThemeAppearance(darkTheme, themeColorIndex)
+                .onSuccess { _events.tryEmit("Theme updated") }
+                .onFailure { _events.tryEmit(it.localizedMessage ?: "Could not update theme") }
         }
     }
 
@@ -633,12 +669,31 @@ class ChatgramViewModel(
         }
     }
 
-    fun sendMessage(room: ChatRoom, text: String, replyTo: ChatMessage? = null) {
+    fun sendMessage(room: ChatRoom, text: String, replyTo: ChatMessage? = null, scheduledAt: Timestamp? = null) {
         val senderName = publicProfile.value?.displayName ?: userAccount.value?.displayName ?: "Member"
         val senderEmoji = publicProfile.value?.avatarEmoji ?: "💬"
         viewModelScope.launch {
-            repository.sendMessage(room, senderName, senderEmoji, text, replyTo)
+            repository.sendMessage(room, senderName, senderEmoji, text, replyTo, scheduledAt = scheduledAt)
+                .onSuccess {
+                    if (scheduledAt != null) {
+                        _events.tryEmit("Message scheduled!")
+                    }
+                }
                 .onFailure { _events.tryEmit(it.localizedMessage ?: "Message failed to send") }
+        }
+    }
+
+    fun sendScheduledNow(room: ChatRoom, message: ChatMessage) {
+        viewModelScope.launch {
+            repository.sendScheduledMessageNow(room, message)
+                .onSuccess { _events.tryEmit("Scheduled message delivered now") }
+                .onFailure { _events.tryEmit(it.localizedMessage ?: "Could not deliver scheduled message") }
+        }
+    }
+
+    fun markViewOnceViewed(chatId: String, message: ChatMessage) {
+        viewModelScope.launch {
+            repository.markViewOnceViewed(chatId, message)
         }
     }
 
@@ -650,7 +705,8 @@ class ChatgramViewModel(
         fileName: String = "",
         mimeType: String = "",
         durationSec: Long = 0L,
-        replyTo: ChatMessage? = null
+        replyTo: ChatMessage? = null,
+        viewOnce: Boolean = false
     ) {
         val senderName = publicProfile.value?.displayName ?: userAccount.value?.displayName ?: "Member"
         val senderEmoji = publicProfile.value?.avatarEmoji ?: "💬"
@@ -666,7 +722,8 @@ class ChatgramViewModel(
                 mediaBase64 = mediaBase64,
                 fileName = fileName,
                 mimeType = mimeType,
-                mediaDurationSec = durationSec
+                mediaDurationSec = durationSec,
+                viewOnce = viewOnce
             ).onFailure { _events.tryEmit(it.localizedMessage ?: "Could not send attachment") }
             _isBusy.value = false
         }
@@ -745,6 +802,13 @@ class ChatgramViewModel(
         viewModelScope.launch {
             repository.deleteMessage(chatId, messageId)
                 .onFailure { _events.tryEmit(it.localizedMessage ?: "Could not delete message") }
+        }
+    }
+
+    fun deleteMessageForMe(chatId: String, message: ChatMessage) {
+        viewModelScope.launch {
+            repository.hideMessageForMe(chatId, message)
+                .onFailure { _events.tryEmit(it.localizedMessage ?: "Could not remove message") }
         }
     }
 
@@ -836,6 +900,24 @@ class ChatgramViewModel(
         viewModelScope.launch {
             repository.updateCallStatus(session.id, "active")
                 .onFailure { _events.tryEmit(it.localizedMessage ?: "Could not join call") }
+        }
+    }
+
+    fun saveCallOffer(callId: String, offerSdp: String) {
+        viewModelScope.launch {
+            repository.saveCallOffer(callId, offerSdp)
+        }
+    }
+
+    fun saveCallAnswer(callId: String, answerSdp: String) {
+        viewModelScope.launch {
+            repository.saveCallAnswer(callId, answerSdp)
+        }
+    }
+
+    fun sendIceCandidate(callId: String, participantIds: List<String>, sdpMid: String, sdpMLineIndex: Int, candidate: String) {
+        viewModelScope.launch {
+            repository.addIceCandidate(callId, participantIds, sdpMid, sdpMLineIndex, candidate)
         }
     }
 

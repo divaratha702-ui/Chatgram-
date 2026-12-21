@@ -43,6 +43,7 @@ service cloud.firestore {
              (data.approvalStatus == 'pending' || data.approvalStatus == 'approved' || data.approvalStatus == 'rejected') &&
              data.notificationsEnabled is bool &&
              data.darkThemeEnabled is bool &&
+             (!('themeColorIndex' in data) || (data.themeColorIndex is int && data.themeColorIndex >= 0 && data.themeColorIndex <= 5)) &&
              data.appLockEnabled is bool &&
              data.appLockPinHash is string && data.appLockPinHash.size() <= 128 &&
              data.lockOnBackground is bool &&
@@ -125,6 +126,10 @@ service cloud.firestore {
              (!('pollOptions' in data) || (data.pollOptions is list && data.pollOptions.size() <= 6)) &&
              (!('pollVotes' in data) || (data.pollVotes is map && data.pollVotes.size() <= 50)) &&
              (!('starredBy' in data) || (data.starredBy is list && data.starredBy.size() <= 50)) &&
+             (!('hiddenBy' in data) || (data.hiddenBy is list && data.hiddenBy.size() <= 50)) &&
+             (!('viewOnce' in data) || data.viewOnce is bool) &&
+             (!('viewedBy' in data) || (data.viewedBy is list && data.viewedBy.size() <= 50)) &&
+             (!('scheduledAt' in data) || data.scheduledAt is timestamp) &&
              (!('expiresAt' in data) || data.expiresAt is timestamp) &&
              (!('forwarded' in data) || data.forwarded is bool) &&
              data.edited is bool &&
@@ -177,10 +182,22 @@ service cloud.firestore {
              data.participantIds is list && data.participantIds.size() == 2 &&
              data.callerId in data.participantIds &&
              data.calleeId in data.participantIds &&
+             (!('offerSdp' in data) || (data.offerSdp is string && data.offerSdp.size() <= 20000)) &&
+             (!('answerSdp' in data) || (data.answerSdp is string && data.answerSdp.size() <= 20000)) &&
              (!('startedAt' in data) || (data.startedAt is timestamp && data.startedAt <= request.time)) &&
              (!('endedAt' in data) || (data.endedAt is timestamp && data.endedAt <= request.time)) &&
              data.createdAt is timestamp && data.createdAt <= request.time &&
              data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidIceCandidate(data) {
+      return data.senderId is string && isValidId(data.senderId) &&
+             data.sdpMid is string && data.sdpMid.size() <= 64 &&
+             data.sdpMLineIndex is int && data.sdpMLineIndex >= 0 && data.sdpMLineIndex <= 32 &&
+             data.candidate is string && data.candidate.size() >= 1 && data.candidate.size() <= 2000 &&
+             data.participantIds is list && data.participantIds.size() == 2 &&
+             data.senderId in data.participantIds &&
+             data.createdAt is timestamp && data.createdAt <= request.time;
     }
 
     // 3. Private User Account & Per-Chat Preferences
@@ -202,7 +219,7 @@ service cloud.firestore {
                        ]) &&
                        incoming().keys().hasOnly([
                          'userId', 'email', 'displayName', 'handle', 'role', 'approvalStatus',
-                         'notificationsEnabled', 'darkThemeEnabled', 'appLockEnabled',
+                         'notificationsEnabled', 'darkThemeEnabled', 'themeColorIndex', 'appLockEnabled',
                          'appLockPinHash', 'lockOnBackground', 'biometricEnabled', 'blockedUserIds', 'createdAt', 'updatedAt'
                        ]);
 
@@ -219,7 +236,7 @@ service cloud.firestore {
                            incoming().role == existing().role &&
                            incoming().approvalStatus == existing().approvalStatus &&
                            incoming().diff(existing()).affectedKeys().hasOnly([
-                             'displayName', 'handle', 'notificationsEnabled', 'darkThemeEnabled',
+                             'displayName', 'handle', 'notificationsEnabled', 'darkThemeEnabled', 'themeColorIndex',
                              'appLockEnabled', 'appLockPinHash', 'lockOnBackground', 'biometricEnabled', 'blockedUserIds', 'updatedAt'
                            ])
                          ) ||
@@ -431,7 +448,8 @@ service cloud.firestore {
                          incoming().keys().hasOnly([
                            'chatId', 'senderId', 'senderName', 'senderEmoji', 'text', 'edited',
                            'messageType', 'mediaBase64', 'fileName', 'mimeType', 'mediaDurationSec',
-                           'pollOptions', 'pollVotes', 'starredBy', 'expiresAt', 'forwarded',
+                           'pollOptions', 'pollVotes', 'starredBy', 'hiddenBy', 'viewOnce', 'viewedBy',
+                           'scheduledAt', 'expiresAt', 'forwarded',
                            'replyToId', 'replyToPreview', 'replyToSender', 'reactions',
                            'participantIds', 'createdAt', 'updatedAt'
                          ]) &&
@@ -449,10 +467,14 @@ service cloud.firestore {
                          (
                            (
                              request.auth.uid == existing().senderId &&
-                             incoming().diff(existing()).affectedKeys().hasOnly(['text', 'edited', 'reactions', 'starredBy', 'pollVotes', 'updatedAt'])
+                             incoming().diff(existing()).affectedKeys().hasOnly([
+                               'text', 'edited', 'reactions', 'starredBy', 'hiddenBy', 'viewedBy', 'scheduledAt', 'pollVotes', 'updatedAt'
+                             ])
                            ) ||
                            (
-                             incoming().diff(existing()).affectedKeys().hasOnly(['reactions', 'starredBy', 'pollVotes', 'updatedAt'])
+                             incoming().diff(existing()).affectedKeys().hasOnly([
+                               'reactions', 'starredBy', 'hiddenBy', 'viewedBy', 'pollVotes', 'updatedAt'
+                             ])
                            )
                          );
 
@@ -519,7 +541,8 @@ service cloud.firestore {
                        ]) &&
                        incoming().keys().hasOnly([
                          'chatId', 'callerId', 'callerName', 'callerHandle', 'calleeId',
-                         'calleeName', 'callType', 'status', 'participantIds', 'startedAt', 'endedAt', 'createdAt', 'updatedAt'
+                         'calleeName', 'callType', 'status', 'participantIds',
+                         'offerSdp', 'answerSdp', 'startedAt', 'endedAt', 'createdAt', 'updatedAt'
                        ]);
 
       allow update: if isSignedIn() &&
@@ -531,9 +554,23 @@ service cloud.firestore {
                        incoming().calleeId == existing().calleeId &&
                        incoming().participantIds == existing().participantIds &&
                        incoming().createdAt == existing().createdAt &&
-                       incoming().diff(existing()).affectedKeys().hasOnly(['status', 'startedAt', 'endedAt', 'updatedAt']);
+                       incoming().diff(existing()).affectedKeys().hasOnly(['status', 'offerSdp', 'answerSdp', 'startedAt', 'endedAt', 'updatedAt']);
 
       allow delete: if isSignedIn() && isValidId(callId) && request.auth.uid in existing().participantIds;
+
+      match /candidates/{candidateId} {
+        allow get: if isSignedIn() && isValidId(callId) && isValidId(candidateId) &&
+                      (resource == null || request.auth.uid in existing().participantIds);
+        allow list: if isSignedIn() && isValidId(callId) && request.auth.uid in resource.data.participantIds;
+        allow create: if isSignedIn() &&
+                         isValidId(callId) &&
+                         isValidId(candidateId) &&
+                         isValidIceCandidate(incoming()) &&
+                         incoming().senderId == request.auth.uid &&
+                         incoming().keys().hasAll(['senderId', 'sdpMid', 'sdpMLineIndex', 'candidate', 'participantIds', 'createdAt']) &&
+                         incoming().keys().hasOnly(['senderId', 'sdpMid', 'sdpMLineIndex', 'candidate', 'participantIds', 'createdAt']);
+        allow delete: if isSignedIn() && isValidId(callId) && request.auth.uid in existing().participantIds;
+      }
     }
 
     // 9. Admin Broadcast Announcements

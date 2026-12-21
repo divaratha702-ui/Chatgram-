@@ -24,6 +24,7 @@ data class UserAccount(
     val approvalStatus: String = "pending",
     val notificationsEnabled: Boolean = true,
     val darkThemeEnabled: Boolean = true,
+    val themeColorIndex: Long = 0L,
     val appLockEnabled: Boolean = false,
     val appLockPinHash: String = "",
     val lockOnBackground: Boolean = true,
@@ -120,6 +121,10 @@ data class ChatMessage(
     val pollOptions: List<String> = emptyList(),
     val pollVotes: Map<String, Long> = emptyMap(),
     val starredBy: List<String> = emptyList(),
+    val hiddenBy: List<String> = emptyList(),
+    val viewOnce: Boolean = false,
+    val viewedBy: List<String> = emptyList(),
+    val scheduledAt: Timestamp? = null,
     val expiresAt: Timestamp? = null,
     val forwarded: Boolean = false,
     val edited: Boolean = false,
@@ -163,10 +168,24 @@ data class CallSession(
     val callType: String = "audio",
     val status: String = "ringing",
     val participantIds: List<String> = emptyList(),
+    val offerSdp: String = "",
+    val answerSdp: String = "",
     val startedAt: Timestamp? = null,
     val endedAt: Timestamp? = null,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
+)
+
+@Keep
+@IgnoreExtraProperties
+data class IceCandidateRecord(
+    @DocumentId val id: String = "",
+    val senderId: String = "",
+    val sdpMid: String = "",
+    val sdpMLineIndex: Long = 0L,
+    val candidate: String = "",
+    val participantIds: List<String> = emptyList(),
+    @ServerTimestamp val createdAt: Timestamp? = null
 )
 
 @Keep

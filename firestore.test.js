@@ -148,10 +148,11 @@ test("Admin approval gate, blocking, pin/mute prefs, and email spoofing", async 
     })
   );
 
-  // Alice updates blockedUserIds, App Lock PIN, biometricEnabled, and pin/mute/locked/wallpaper chat_prefs
+  // Alice updates blockedUserIds, App Lock PIN, biometricEnabled, themeColorIndex, and pin/mute/locked/wallpaper chat_prefs
   await assertSucceeds(
     aliceDb.collection("users").doc(ALICE_UID).update({
       blockedUserIds: [CHARLIE_UID],
+      themeColorIndex: 1,
       appLockEnabled: true,
       biometricEnabled: true,
       appLockPinHash: "sha256_pin_hash",
@@ -302,7 +303,50 @@ test("Chats, media/voice/forward messages, typing, read receipts, group tools, a
     aliceDb.collection("chats").doc("cg-room01").collection("messages").doc("msg_poll").update({
       pollVotes: { [ALICE_UID]: 1 },
       starredBy: [ALICE_UID],
+      hiddenBy: [ALICE_UID],
       updatedAt: new Date(Date.now() - 800),
+    })
+  );
+
+  // Alice sends a view-once photo and a scheduled message; Bob marks view-once viewed
+  await assertSucceeds(
+    aliceDb.collection("chats").doc("cg-room01").collection("messages").doc("msg_vo").set({
+      chatId: "cg-room01",
+      senderId: ALICE_UID,
+      senderName: "Alice",
+      senderEmoji: "👑",
+      text: "View Once Photo",
+      messageType: "image",
+      mediaBase64: "QUFBQQ==",
+      viewOnce: true,
+      viewedBy: [],
+      edited: false,
+      reactions: {},
+      participantIds: [ALICE_UID, BOB_UID],
+      createdAt: new Date(Date.now() - 790),
+      updatedAt: new Date(Date.now() - 790),
+    })
+  );
+  await assertSucceeds(
+    bobDb.collection("chats").doc("cg-room01").collection("messages").doc("msg_vo").update({
+      viewedBy: [BOB_UID],
+      updatedAt: new Date(Date.now() - 780),
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("chats").doc("cg-room01").collection("messages").doc("msg_sched").set({
+      chatId: "cg-room01",
+      senderId: ALICE_UID,
+      senderName: "Alice",
+      senderEmoji: "👑",
+      text: "Happy morning!",
+      messageType: "text",
+      scheduledAt: new Date(Date.now() + 3600000),
+      edited: false,
+      reactions: {},
+      participantIds: [ALICE_UID, BOB_UID],
+      createdAt: new Date(Date.now() - 770),
+      updatedAt: new Date(Date.now() - 770),
     })
   );
 
@@ -369,10 +413,32 @@ test("Voice & Video Call signaling security bounds", async () => {
     })
   );
 
+  // Alice writes WebRTC offer SDP and ICE candidate; Bob answers with SDP + candidate
+  await assertSucceeds(
+    aliceDb.collection("calls").doc("call_1").update({
+      offerSdp: "v=0\r\no=- 123 2 IN IP4 127.0.0.1\r\n",
+      updatedAt: new Date(Date.now() - 1500),
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("calls").doc("call_1").collection("candidates").doc("cand_1").set({
+      senderId: ALICE_UID,
+      sdpMid: "0",
+      sdpMLineIndex: 0,
+      candidate: "candidate:1 1 UDP 2122252543 192.168.1.2 50000 typ host",
+      participantIds: [ALICE_UID, BOB_UID],
+      createdAt: new Date(Date.now() - 1400),
+    })
+  );
+  await assertFails(
+    charlieDb.collection("calls").doc("call_1").collection("candidates").doc("cand_1").get()
+  );
+
   // Bob answers call, then ends it
   await assertSucceeds(
     bobDb.collection("calls").doc("call_1").update({
       status: "active",
+      answerSdp: "v=0\r\no=- 456 2 IN IP4 127.0.0.1\r\n",
       startedAt: new Date(Date.now() - 1000),
       updatedAt: new Date(Date.now() - 1000),
     })
