@@ -59,6 +59,17 @@ jobs:
           fi
           keytool -list -v -keystore debug.keystore -alias androiddebugkey -storepass android -keypass android | grep -E "SHA1:|SHA256:" || true
 
+      - name: Restore .env secrets
+        env:
+          YOUTUBE_API_KEY: ${{ secrets.YOUTUBE_API_KEY }}
+        run: |
+          if [ -n "$YOUTUBE_API_KEY" ]; then
+            echo "Writing YOUTUBE_API_KEY to .env"
+            printf 'YOUTUBE_API_KEY=%s\n' "$YOUTUBE_API_KEY" > .env
+          else
+            echo "::warning::YOUTUBE_API_KEY secret is not set in GitHub Actions Secrets."
+          fi
+
       - name: Set up Gradle
         uses: gradle/actions/setup-gradle@v4
         with:

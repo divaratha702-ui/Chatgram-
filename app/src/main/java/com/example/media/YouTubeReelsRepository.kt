@@ -78,7 +78,7 @@ object YouTubeReelsRepository {
         val apiKey = BuildConfig.YOUTUBE_API_KEY.trim()
         if (apiKey.isEmpty() || apiKey == "MY_YOUTUBE_API_KEY") {
             return@withContext Result.failure(
-                IllegalStateException("YouTube API key not configured. Add YOUTUBE_API_KEY in AI Studio Secrets.")
+                IllegalStateException("YouTube API key not configured. Add YOUTUBE_API_KEY in GitHub Actions Secrets or AI Studio Secrets.")
             )
         }
 
