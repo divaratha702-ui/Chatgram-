@@ -30,6 +30,7 @@ data class UserAccount(
     val lockOnBackground: Boolean = true,
     val biometricEnabled: Boolean = false,
     val blockedUserIds: List<String> = emptyList(),
+    val accountPrivacy: String = "public",
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
 )
@@ -55,6 +56,8 @@ data class ChatPreference(
     @DocumentId val id: String = "",
     val chatId: String = "",
     val wallpaperId: String = "obsidian",
+    val customWallpaperBase64: String = "",
+    val wallpaperDimAlpha: Long = 35L,
     val pinned: Boolean = false,
     val muted: Boolean = false,
     val locked: Boolean = false,
@@ -74,6 +77,7 @@ data class PublicProfile(
     val avatarImageBase64: String = "",
     val accentIndex: Long = 0L,
     val presenceStatus: String = "online",
+    val accountPrivacy: String = "public",
     @ServerTimestamp val lastActiveAt: Timestamp? = null,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
@@ -99,6 +103,9 @@ data class ChatRoom(
     val lastReadAtByUser: Map<String, Timestamp> = emptyMap(),
     val unreadCounts: Map<String, Long> = emptyMap(),
     val disappearingHours: Long = 0L,
+    val requestStatus: String = "accepted",
+    val requestSenderId: String = "",
+    val requestRecipientId: String = "",
     @ServerTimestamp val lastMessageAt: Timestamp? = null,
     @ServerTimestamp val createdAt: Timestamp? = null,
     @ServerTimestamp val updatedAt: Timestamp? = null
@@ -218,3 +225,9 @@ enum class ChatWallpaper(val id: String, val label: String) {
             entries.firstOrNull { it.id == raw } ?: OBSIDIAN
     }
 }
+
+data class ActiveChatWallpaperState(
+    val preset: ChatWallpaper = ChatWallpaper.OBSIDIAN,
+    val customImageBase64: String = "",
+    val dimPercent: Long = 35L
+)

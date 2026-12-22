@@ -91,6 +91,7 @@ class ChatgramRepository(
                             "appLockPinHash" to existing.appLockPinHash,
                             "lockOnBackground" to existing.lockOnBackground,
                             "biometricEnabled" to existing.biometricEnabled,
+                            "accountPrivacy" to existing.accountPrivacy.ifBlank { "public" },
                             "createdAt" to (existing.createdAt ?: FieldValue.serverTimestamp()),
                             "updatedAt" to FieldValue.serverTimestamp()
                         )
@@ -110,7 +111,8 @@ class ChatgramRepository(
                             statusText = "Available",
                             avatarEmoji = if (isAdmin) "👑" else "💬",
                             accentIndex = 0L,
-                            presenceStatus = "online"
+                            presenceStatus = "online",
+                            accountPrivacy = existing.accountPrivacy.ifBlank { "public" }
                         )
                     ).await()
                 } else {
@@ -172,6 +174,7 @@ class ChatgramRepository(
                     "appLockPinHash" to "",
                     "lockOnBackground" to true,
                     "biometricEnabled" to false,
+                    "accountPrivacy" to "public",
                     "createdAt" to FieldValue.serverTimestamp(),
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
@@ -198,7 +201,8 @@ class ChatgramRepository(
                     statusText = "Active on Chato",
                     avatarEmoji = if (isAdmin) "👑" else "💬",
                     accentIndex = (uid.hashCode().let { if (it < 0) -it else it } % 8).toLong(),
-                    presenceStatus = "online"
+                    presenceStatus = "online",
+                    accountPrivacy = "public"
                 )
                 db.collection("handles").document(chosenHandle).set(profilePayload).await()
 
@@ -630,6 +634,8 @@ class ChatgramRepository(
     suspend fun updateChatPreference(
         chatId: String,
         wallpaperId: String? = null,
+        customWallpaperBase64: String? = null,
+        wallpaperDimAlpha: Long? = null,
         pinned: Boolean? = null,
         muted: Boolean? = null,
         locked: Boolean? = null
@@ -646,6 +652,8 @@ class ChatgramRepository(
                 mapOf(
                     "chatId" to chatId,
                     "wallpaperId" to (wallpaperId ?: current?.wallpaperId ?: "obsidian").take(40),
+                    "customWallpaperBase64" to (customWallpaperBase64 ?: current?.customWallpaperBase64 ?: "").take(450_000),
+                    "wallpaperDimAlpha" to (wallpaperDimAlpha ?: current?.wallpaperDimAlpha ?: 35L).coerceIn(0L, 85L),
                     "pinned" to (pinned ?: current?.pinned ?: false),
                     "muted" to (muted ?: current?.muted ?: false),
                     "locked" to (locked ?: current?.locked ?: false),
@@ -662,7 +670,57 @@ class ChatgramRepository(
     }
 
     suspend fun setChatWallpaper(chatId: String, wallpaperId: String): Result<Unit> =
-        updateChatPreference(chatId = chatId, wallpaperId = wallpaperId)
+        updateChatPreference(
+            chatId = chatId,
+            wallpaperId = wallpaperId,
+            customWallpaperBase64 = ""
+        )
+
+    suspend fun setCustomChatWallpaper(
+        chatId: String,
+        wallpaperId: String,
+        customWallpaperBase64: String,
+        wallpaperDimAlpha: Long
+    ): Result<Unit> =
+        updateChatPreference(
+            chatId = chatId,
+            wallpaperId = wallpaperId,
+            customWallpaperBase64 = customWallpaperBase64,
+            wallpaperDimAlpha = wallpaperDimAlpha
+        )
+
+    suspend fun setAccountPrivacy(currentHandle: String, isPrivate: Boolean): Result<Unit> {
+        val uid = auth.currentUser?.uid
+            ?: return Result.failure(IllegalStateException("Not signed in"))
+        val privacy = if (isPrivate) "private" else "public"
+        val userRef = db.collection("users").document(uid)
+        return try {
+            userRef.update(
+                mapOf(
+                    "accountPrivacy" to privacy,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            if (currentHandle.isNotBlank()) {
+                val handleRef = db.collection("handles").document(currentHandle)
+                val snap = handleRef.get().await()
+                if (snap.exists() && snap.getString("userId") == uid) {
+                    handleRef.update(
+                        mapOf(
+                            "accountPrivacy" to privacy,
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    ).await()
+                }
+            }
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.UPDATE, userRef.path)
+            Result.failure(e)
+        }
+    }
 
     suspend fun setUserBlocked(targetUserId: String, blocked: Boolean): Result<Unit> {
         val uid = auth.currentUser?.uid
@@ -722,6 +780,10 @@ class ChatgramRepository(
         val clampedAccent = accentIndex.coerceIn(0L, 7L)
 
         return try {
+            val currentPrivacy = db.collection("users").document(uid).get().await()
+                .getString("accountPrivacy")
+                ?.takeIf { it == "private" || it == "public" }
+                ?: "public"
             if (newHandle != currentHandle) {
                 val targetSnap = db.collection("handles").document(newHandle).get().await()
                 if (targetSnap.exists() && targetSnap.getString("userId") != uid) {
@@ -737,7 +799,8 @@ class ChatgramRepository(
                         avatarEmoji = cleanEmoji,
                         avatarImageBase64 = cleanPhoto,
                         accentIndex = clampedAccent,
-                        presenceStatus = "online"
+                        presenceStatus = "online",
+                        accountPrivacy = currentPrivacy
                     )
                 ).await()
 
@@ -878,6 +941,7 @@ class ChatgramRepository(
             if (!existing.exists()) {
                 val myName = currentUser.displayName.ifBlank { "You" }.take(50)
                 val targetName = target.displayName.ifBlank { target.handle }.take(50)
+                val isPrivateTarget = target.accountPrivacy == "private"
                 chatRef.set(
                     mapOf(
                         "title" to targetName,
@@ -895,8 +959,21 @@ class ChatgramRepository(
                         "joinableByCode" to false,
                         "inviteCode" to "",
                         "subtitle" to "@${target.handle}",
-                        "lastMessageText" to "Started a direct chat",
+                        "lastMessageText" to if (isPrivateTarget) {
+                            "Message request from @${currentUser.handle.ifBlank { "member" }}"
+                        } else {
+                            "Started a direct chat"
+                        },
                         "lastMessageSenderName" to myName,
+                        "lastMessageSenderId" to uid,
+                        "unreadCounts" to if (isPrivateTarget) {
+                            mapOf(uid to 0L, target.userId to 1L)
+                        } else {
+                            emptyMap<String, Long>()
+                        },
+                        "requestStatus" to if (isPrivateTarget) "pending" else "accepted",
+                        "requestSenderId" to uid,
+                        "requestRecipientId" to target.userId,
                         "lastMessageAt" to FieldValue.serverTimestamp(),
                         "createdAt" to FieldValue.serverTimestamp(),
                         "updatedAt" to FieldValue.serverTimestamp()
@@ -909,6 +986,39 @@ class ChatgramRepository(
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.CREATE, chatRef.path)
             Result.failure(e)
+        }
+    }
+
+    suspend fun respondToChatRequest(room: ChatRoom, accept: Boolean): Result<Unit> {
+        val uid = auth.currentUser?.uid
+            ?: return Result.failure(IllegalStateException("Not signed in"))
+        if (room.requestRecipientId != uid) {
+            return Result.failure(IllegalStateException("Only the recipient can respond to this request"))
+        }
+        return if (accept) {
+            val chatRef = db.collection("chats").document(room.id)
+            try {
+                val myName = room.participantNames[uid]?.ifBlank { "Chato" } ?: "Chato"
+                chatRef.update(
+                    mapOf(
+                        "requestStatus" to "accepted",
+                        "lastMessageText" to "Message request accepted",
+                        "lastMessageSenderName" to myName,
+                        "lastMessageSenderId" to uid,
+                        "lastMessageAt" to FieldValue.serverTimestamp(),
+                        "unreadCounts" to mapOf(uid to 0L),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+                Result.success(Unit)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                handleFirestoreError(e, OperationType.UPDATE, chatRef.path)
+                Result.failure(e)
+            }
+        } else {
+            deleteSingleChat(room)
         }
     }
 
@@ -2440,7 +2550,8 @@ class ChatgramRepository(
         avatarEmoji: String,
         avatarImageBase64: String = "",
         accentIndex: Long,
-        presenceStatus: String
+        presenceStatus: String,
+        accountPrivacy: String = "public"
     ): Map<String, Any> {
         val map = mutableMapOf<String, Any>(
             "userId" to userId,
@@ -2451,6 +2562,7 @@ class ChatgramRepository(
             "avatarEmoji" to avatarEmoji,
             "accentIndex" to accentIndex,
             "presenceStatus" to presenceStatus,
+            "accountPrivacy" to accountPrivacy,
             "lastActiveAt" to FieldValue.serverTimestamp(),
             "createdAt" to FieldValue.serverTimestamp(),
             "updatedAt" to FieldValue.serverTimestamp()

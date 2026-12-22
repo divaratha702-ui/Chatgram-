@@ -163,9 +163,15 @@ class ChatgramSyncService : Service() {
                             room.lastMessageSenderId.isNotBlank() &&
                             room.lastMessageSenderId != uid
                         ) {
-                            val title = if (isLocked) "Locked Chat" else resolveChatTitle(room, uid)
+                            val isIncomingRequest = room.requestStatus == "pending" && room.requestRecipientId == uid
+                            val title = when {
+                                isLocked -> "Locked Chat"
+                                isIncomingRequest -> "Message Request · ${resolveChatTitle(room, uid)}"
+                                else -> resolveChatTitle(room, uid)
+                            }
                             val body = when {
                                 isLocked -> "New message received"
+                                isIncomingRequest -> room.lastMessageText.ifBlank { "Wants to message you on Chato" }
                                 room.roomType == "group" && room.lastMessageSenderName.isNotBlank() ->
                                     "${room.lastMessageSenderName}: ${room.lastMessageText}"
                                 else -> room.lastMessageText.ifBlank { "New message" }

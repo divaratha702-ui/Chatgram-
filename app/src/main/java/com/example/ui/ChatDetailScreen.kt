@@ -109,10 +109,10 @@ import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.core.content.FileProvider
 import com.example.R
+import com.example.data.ActiveChatWallpaperState
 import com.example.data.ChatMessage
 import com.example.data.ChatPreference
 import com.example.data.ChatRoom
-import com.example.data.ChatWallpaper
 import com.example.data.PublicProfile
 import com.example.data.UiState
 import com.example.media.ChatgramMediaHelper
@@ -137,11 +137,12 @@ fun ChatDetailScreen(
     room: ChatRoom?,
     peerProfile: PublicProfile?,
     chatPref: ChatPreference?,
-    wallpaper: ChatWallpaper,
+    wallpaperState: ActiveChatWallpaperState,
     isPeerBlocked: Boolean,
     messagesState: UiState<List<ChatMessage>>,
     uploadProgress: UploadProgressState? = null,
     onBack: () -> Unit,
+    onRespondChatRequest: (ChatRoom, Boolean) -> Unit,
     onSendMessage: (ChatRoom, String, ChatMessage?, Timestamp?) -> Unit,
     onSendScheduledNow: (ChatRoom, ChatMessage) -> Unit,
     onSendMediaMessage: (ChatRoom, String, String, String, String, String, Long, ChatMessage?, Boolean) -> Unit,
@@ -561,7 +562,7 @@ fun ChatDetailScreen(
                     }
                 },
                 actions = {
-                    if (isDirectPeer && room != null && !isPeerBlocked) {
+                    if (isDirectPeer && room != null && !isPeerBlocked && room.requestStatus != "pending") {
                         IconButton(onClick = { onStartCall(room, "audio") }) {
                             Icon(Icons.Filled.Call, contentDescription = "Voice Call")
                         }
@@ -755,7 +756,11 @@ fun ChatDetailScreen(
                 .fillMaxSize()
                 .padding(innerPadding)
         ) {
-            ChatWallpaperBackdrop(wallpaper = wallpaper)
+            ChatWallpaperBackdrop(wallpaperState = wallpaperState)
+
+            val isPendingRequest = room != null && room.roomType == "direct" && room.requestStatus == "pending"
+            val isIncomingRequestForMe = isPendingRequest && room?.requestRecipientId == currentUserId
+            val isOutgoingPending = isPendingRequest && room?.requestSenderId == currentUserId
 
             Box(
                 modifier = Modifier.fillMaxSize(),
@@ -766,6 +771,84 @@ fun ChatDetailScreen(
                         .widthIn(max = 760.dp)
                         .fillMaxSize()
                 ) {
+                    if (isIncomingRequestForMe && room != null) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
+                            tonalElevation = 4.dp,
+                            shape = RoundedCornerShape(bottomStart = 20.dp, bottomEnd = 20.dp),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("incoming_request_banner")
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                                ) {
+                                    ChatgramAvatar(
+                                        emoji = peerProfile?.avatarEmoji?.ifBlank { "💬" } ?: "💬",
+                                        accentIndex = peerProfile?.accentIndex ?: 0L,
+                                        size = 48.dp,
+                                        hasRing = true,
+                                        imageBase64 = peerProfile?.avatarImageBase64.orEmpty()
+                                    )
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "Message Request from ${peerProfile?.displayName ?: title}",
+                                            style = MaterialTheme.typography.titleSmall,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        val peerHandleText = peerProfile?.handle?.takeIf { it.isNotBlank() }
+                                            ?: otherPeerId?.let { room.participantHandles[it] }.orEmpty()
+                                        if (peerHandleText.isNotBlank()) {
+                                            Text(
+                                                text = "@$peerHandleText",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.primary
+                                            )
+                                        }
+                                        val about = peerProfile?.bio?.ifBlank { null }
+                                            ?: peerProfile?.statusText?.ifBlank { null }
+                                            ?: "This account wants to chat with you. Check their message and decide."
+                                        Text(
+                                            text = about,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    } else if (isOutgoingPending && room != null) {
+                        Surface(
+                            color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.85f),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Lock,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    modifier = Modifier.size(16.dp)
+                                )
+                                Text(
+                                    text = "Private account · Waiting for $title to review & accept your request.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer
+                                )
+                            }
+                        }
+                    }
+
                     AnimatedVisibility(visible = showSearchBar) {
                         Surface(
                             color = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
@@ -1001,6 +1084,57 @@ fun ChatDetailScreen(
                                 )
                                 OutlinedButton(onClick = { onToggleBlock(otherPeerId, false) }) {
                                     Text("Unblock")
+                                }
+                            }
+                        } else if (isIncomingRequestForMe && room != null) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Text(
+                                    text = "Accept this message request to start replying and unlock calls.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Row(
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    if (otherPeerId != null) {
+                                        OutlinedButton(
+                                            onClick = { onToggleBlock(otherPeerId, true) },
+                                            colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .height(48.dp)
+                                                .testTag("detail_block_request_btn")
+                                        ) {
+                                            Text("Block")
+                                        }
+                                    }
+                                    OutlinedButton(
+                                        onClick = { onRespondChatRequest(room, false) },
+                                        colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(48.dp)
+                                            .testTag("detail_decline_request_btn")
+                                    ) {
+                                        Text("Decline")
+                                    }
+                                    Button(
+                                        onClick = { onRespondChatRequest(room, true) },
+                                        modifier = Modifier
+                                            .weight(1.2f)
+                                            .height(48.dp)
+                                            .testTag("detail_accept_request_btn")
+                                    ) {
+                                        Icon(Icons.Filled.Check, contentDescription = null, modifier = Modifier.size(16.dp))
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text("Accept")
+                                    }
                                 }
                             }
                         } else {

@@ -6,6 +6,7 @@ import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.data.AccessRequest
+import com.example.data.ActiveChatWallpaperState
 import com.example.data.BroadcastAnnouncement
 import com.example.data.CallSession
 import com.example.data.ChatMessage
@@ -75,6 +76,9 @@ class ChatgramViewModel(
 
     private val _searchError = MutableStateFlow<String?>(null)
     val searchError: StateFlow<String?> = _searchError.asStateFlow()
+
+    private val _requesterProfiles = MutableStateFlow<Map<String, PublicProfile>>(emptyMap())
+    val requesterProfiles: StateFlow<Map<String, PublicProfile>> = _requesterProfiles.asStateFlow()
 
     val userAccount: StateFlow<UserAccount?> = repository.observeUserAccount(currentUserId)
         .catch { error ->
@@ -280,20 +284,26 @@ class ChatgramViewModel(
             initialValue = null
         )
 
-    val activeChatWallpaper: StateFlow<ChatWallpaper> = _selectedChatId
+    val activeChatWallpaperState: StateFlow<ActiveChatWallpaperState> = _selectedChatId
         .flatMapLatest { chatId ->
             if (chatId.isNullOrBlank()) flowOf(null)
             else repository.observeChatPreference(currentUserId, chatId)
         }
-        .map { pref: ChatPreference? -> ChatWallpaper.fromId(pref?.wallpaperId) }
+        .map { pref: ChatPreference? ->
+            ActiveChatWallpaperState(
+                preset = ChatWallpaper.fromId(pref?.wallpaperId),
+                customImageBase64 = pref?.customWallpaperBase64.orEmpty(),
+                dimPercent = (pref?.wallpaperDimAlpha ?: 35L).coerceIn(0L, 85L)
+            )
+        }
         .catch { error ->
             unwrapFirestoreOrRethrow(error, "observeChatPreference")
-            emit(ChatWallpaper.OBSIDIAN)
+            emit(ActiveChatWallpaperState())
         }
         .stateIn(
             scope = viewModelScope,
             started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
-            initialValue = ChatWallpaper.OBSIDIAN
+            initialValue = ActiveChatWallpaperState()
         )
 
     val activeMessagesState: StateFlow<UiState<List<ChatMessage>>> = _selectedChatId
@@ -449,6 +459,56 @@ class ChatgramViewModel(
             repository.updateThemeAppearance(darkTheme, themeColorIndex)
                 .onSuccess { _events.tryEmit("Theme updated") }
                 .onFailure { _events.tryEmit(it.localizedMessage ?: "Could not update theme") }
+        }
+    }
+
+    fun setAccountPrivacy(isPrivate: Boolean) {
+        val currentHandle = userAccount.value?.handle.orEmpty()
+        viewModelScope.launch {
+            _isBusy.value = true
+            repository.setAccountPrivacy(currentHandle, isPrivate)
+                .onSuccess {
+                    _events.tryEmit(
+                        if (isPrivate) "Account set to Private · New chats require your approval"
+                        else "Account set to Public · Anyone can message you"
+                    )
+                }
+                .onFailure { _events.tryEmit(it.localizedMessage ?: "Could not update privacy mode") }
+            _isBusy.value = false
+        }
+    }
+
+    fun loadRequesterProfiles(handles: List<String>) {
+        val cleanHandles = handles
+            .map { it.trim().removePrefix("@").lowercase() }
+            .filter { it.length >= 3 && it !in _requesterProfiles.value }
+            .distinct()
+        if (cleanHandles.isEmpty()) return
+        viewModelScope.launch {
+            cleanHandles.forEach { handle ->
+                repository.lookupHandle(handle).onSuccess { profile ->
+                    if (profile != null) {
+                        _requesterProfiles.value = _requesterProfiles.value + (profile.userId to profile) + (handle to profile)
+                    }
+                }
+            }
+        }
+    }
+
+    fun respondToChatRequest(room: ChatRoom, accept: Boolean, onAcceptedOpen: ((String) -> Unit)? = null) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            repository.respondToChatRequest(room, accept)
+                .onSuccess {
+                    if (accept) {
+                        _events.tryEmit("Message request accepted")
+                        onAcceptedOpen?.invoke(room.id)
+                    } else {
+                        _events.tryEmit("Message request declined")
+                    }
+                }
+                .onFailure { _events.tryEmit(it.localizedMessage ?: "Could not update request") }
+            _isBusy.value = false
         }
     }
 
@@ -649,6 +709,39 @@ class ChatgramViewModel(
             repository.setChatWallpaper(chatId, wallpaper.id)
                 .onSuccess { _events.tryEmit("Wallpaper set to ${wallpaper.label}") }
                 .onFailure { _events.tryEmit(it.localizedMessage ?: "Could not change wallpaper") }
+        }
+    }
+
+    fun setCustomPhotoWallpaper(chatId: String, customBase64: String, dimPercent: Long) {
+        viewModelScope.launch {
+            _isBusy.value = true
+            repository.setCustomChatWallpaper(
+                chatId = chatId,
+                wallpaperId = if (customBase64.isNotBlank()) "custom" else ChatWallpaper.OBSIDIAN.id,
+                customWallpaperBase64 = customBase64,
+                wallpaperDimAlpha = dimPercent
+            )
+                .onSuccess {
+                    _events.tryEmit(
+                        if (customBase64.isNotBlank()) "Custom photo wallpaper saved for this chat"
+                        else "Custom wallpaper removed"
+                    )
+                }
+                .onFailure { _events.tryEmit(it.localizedMessage ?: "Could not save custom wallpaper") }
+            _isBusy.value = false
+        }
+    }
+
+    fun setWallpaperDim(chatId: String, currentState: ActiveChatWallpaperState, dimPercent: Long) {
+        viewModelScope.launch {
+            repository.setCustomChatWallpaper(
+                chatId = chatId,
+                wallpaperId = if (currentState.customImageBase64.isNotBlank()) "custom" else currentState.preset.id,
+                customWallpaperBase64 = currentState.customImageBase64,
+                wallpaperDimAlpha = dimPercent
+            )
+                .onSuccess { _events.tryEmit("Wallpaper brightness updated") }
+                .onFailure { _events.tryEmit(it.localizedMessage ?: "Could not update brightness") }
         }
     }
 

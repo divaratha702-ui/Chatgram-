@@ -73,6 +73,7 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import com.example.data.ActiveChatWallpaperState
 import com.example.data.BroadcastAnnouncement
 import com.example.data.CallSession
 import com.example.data.ChatMessage
@@ -193,10 +194,11 @@ fun ChatgramMainShell(
     val activeCallIceCandidates by viewModel.activeCallIceCandidates.collectAsStateWithLifecycle()
     val activeChatRoom by viewModel.activeChatRoom.collectAsStateWithLifecycle()
     val activePeerProfile by viewModel.activePeerProfile.collectAsStateWithLifecycle()
-    val activeChatWallpaper by viewModel.activeChatWallpaper.collectAsStateWithLifecycle()
+    val activeChatWallpaperState by viewModel.activeChatWallpaperState.collectAsStateWithLifecycle()
     val activeMessagesState by viewModel.activeMessagesState.collectAsStateWithLifecycle()
     val searchedProfile by viewModel.searchedProfile.collectAsStateWithLifecycle()
     val searchError by viewModel.searchError.collectAsStateWithLifecycle()
+    val requesterProfiles by viewModel.requesterProfiles.collectAsStateWithLifecycle()
     val isAppLocked by viewModel.isAppLocked.collectAsStateWithLifecycle()
     val isBusy by viewModel.isBusy.collectAsStateWithLifecycle()
 
@@ -290,10 +292,11 @@ fun ChatgramMainShell(
                     activeCallIceCandidates = activeCallIceCandidates,
                     activeChatRoom = activeChatRoom,
                     activePeerProfile = activePeerProfile,
-                    activeChatWallpaper = activeChatWallpaper,
+                    activeChatWallpaperState = activeChatWallpaperState,
                     activeMessagesState = activeMessagesState,
                     searchedProfile = searchedProfile,
                     searchError = searchError,
+                    requesterProfiles = requesterProfiles,
                     isBusy = isBusy
                 )
             }
@@ -316,10 +319,11 @@ private fun ChatgramApprovedContent(
     activeCallIceCandidates: List<IceCandidateRecord>,
     activeChatRoom: com.example.data.ChatRoom?,
     activePeerProfile: com.example.data.PublicProfile?,
-    activeChatWallpaper: com.example.data.ChatWallpaper,
+    activeChatWallpaperState: ActiveChatWallpaperState,
     activeMessagesState: UiState<List<ChatMessage>>,
     searchedProfile: com.example.data.PublicProfile?,
     searchError: String?,
+    requesterProfiles: Map<String, com.example.data.PublicProfile>,
     isBusy: Boolean
 ) {
     val context = LocalContext.current
@@ -612,6 +616,7 @@ private fun ChatgramApprovedContent(
                             announcements = announcementsList,
                             searchedProfile = searchedProfile,
                             searchError = searchError,
+                            requesterProfiles = requesterProfiles,
                             lockedChatsUnlocked = lockedFolderUnlocked,
                             onRequestUnlockLockedChats = {
                                 if (account.appLockPinHash.isNotBlank() || account.biometricEnabled) {
@@ -627,6 +632,14 @@ private fun ChatgramApprovedContent(
                             },
                             onLookupId = viewModel::lookupInstagramId,
                             onClearLookup = viewModel::clearIdLookup,
+                            onLoadRequesterProfiles = viewModel::loadRequesterProfiles,
+                            onRespondChatRequest = { room, accept ->
+                                viewModel.respondToChatRequest(
+                                    room = room,
+                                    accept = accept,
+                                    onAcceptedOpen = { cid -> openChat(cid) }
+                                )
+                            },
                             onStartDirectChat = { handle ->
                                 viewModel.startDirectChat(handle) { chatId -> openChat(chatId) }
                             },
@@ -684,6 +697,7 @@ private fun ChatgramApprovedContent(
                             onSaveAppLock = viewModel::updateAppLock,
                             onLockNow = viewModel::lockAppNow,
                             onUpdateTheme = viewModel::updateThemeAppearance,
+                            onSetAccountPrivacy = viewModel::setAccountPrivacy,
                             onUnblockUser = { uid -> viewModel.setUserBlocked(uid, false) },
                             onNotify = { msg -> scope.launch { snackbarHostState.showSnackbar(msg) } }
                         )
@@ -732,13 +746,20 @@ private fun ChatgramApprovedContent(
                                 room = activeChatRoom,
                                 peerProfile = activePeerProfile,
                                 chatPref = roomPref,
-                                wallpaper = activeChatWallpaper,
+                                wallpaperState = activeChatWallpaperState,
                                 isPeerBlocked = isPeerBlocked,
                                 messagesState = activeMessagesState,
                                 uploadProgress = currentUploadProgress,
                                 onBack = {
                                     viewModel.selectChat(null)
                                     navController.popBackStack()
+                                },
+                                onRespondChatRequest = { room, accept ->
+                                    viewModel.respondToChatRequest(room, accept)
+                                    if (!accept) {
+                                        viewModel.selectChat(null)
+                                        navController.popBackStack()
+                                    }
                                 },
                                 onSendMessage = { room, text, replyTo, scheduledAt ->
                                     viewModel.sendMessage(room, text, replyTo, scheduledAt)
@@ -853,12 +874,19 @@ private fun ChatgramApprovedContent(
 
     if (showWallpaperSheet && activeChatRoom != null) {
         WallpaperPickerSheet(
-            currentWallpaper = activeChatWallpaper,
+            currentState = activeChatWallpaperState,
             onDismiss = { showWallpaperSheet = false },
             onSelectWallpaper = { wp ->
                 viewModel.setWallpaper(activeChatRoom.id, wp)
                 showWallpaperSheet = false
-            }
+            },
+            onSetCustomPhoto = { b64, dim ->
+                viewModel.setCustomPhotoWallpaper(activeChatRoom.id, b64, dim)
+            },
+            onUpdateDimPercent = { dim ->
+                viewModel.setWallpaperDim(activeChatRoom.id, activeChatWallpaperState, dim)
+            },
+            onNotify = { msg -> scope.launch { snackbarHostState.showSnackbar(msg) } }
         )
     }
 

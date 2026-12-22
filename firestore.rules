@@ -49,6 +49,7 @@ service cloud.firestore {
              data.lockOnBackground is bool &&
              (!('biometricEnabled' in data) || data.biometricEnabled is bool) &&
              (!('blockedUserIds' in data) || (data.blockedUserIds is list && data.blockedUserIds.size() <= 100)) &&
+             (!('accountPrivacy' in data) || (data.accountPrivacy in ['public', 'private'])) &&
              data.createdAt is timestamp && data.createdAt <= request.time &&
              data.updatedAt is timestamp && data.updatedAt <= request.time;
     }
@@ -68,6 +69,8 @@ service cloud.firestore {
     function isValidChatPreference(data, chatId) {
       return data.chatId == chatId &&
              data.wallpaperId is string && data.wallpaperId.size() >= 1 && data.wallpaperId.size() <= 40 &&
+             (!('customWallpaperBase64' in data) || (data.customWallpaperBase64 is string && data.customWallpaperBase64.size() <= 450000)) &&
+             (!('wallpaperDimAlpha' in data) || (data.wallpaperDimAlpha is int && data.wallpaperDimAlpha >= 0 && data.wallpaperDimAlpha <= 85)) &&
              (!('pinned' in data) || data.pinned is bool) &&
              (!('muted' in data) || data.muted is bool) &&
              (!('locked' in data) || data.locked is bool) &&
@@ -84,6 +87,7 @@ service cloud.firestore {
              (!('avatarImageBase64' in data) || (data.avatarImageBase64 is string && data.avatarImageBase64.size() <= 180000)) &&
              data.accentIndex is int && data.accentIndex >= 0 && data.accentIndex <= 7 &&
              (data.presenceStatus == 'online' || data.presenceStatus == 'offline') &&
+             (!('accountPrivacy' in data) || (data.accountPrivacy in ['public', 'private'])) &&
              data.lastActiveAt is timestamp && data.lastActiveAt <= request.time &&
              data.createdAt is timestamp && data.createdAt <= request.time &&
              data.updatedAt is timestamp && data.updatedAt <= request.time;
@@ -107,6 +111,9 @@ service cloud.firestore {
              (!('lastReadAtByUser' in data) || (data.lastReadAtByUser is map && data.lastReadAtByUser.size() <= 50)) &&
              (!('unreadCounts' in data) || (data.unreadCounts is map && data.unreadCounts.size() <= 50)) &&
              (!('disappearingHours' in data) || (data.disappearingHours is int && data.disappearingHours in [0, 24, 168])) &&
+             (!('requestStatus' in data) || (data.requestStatus in ['accepted', 'pending', 'declined'])) &&
+             (!('requestSenderId' in data) || (data.requestSenderId is string && data.requestSenderId.size() <= 128)) &&
+             (!('requestRecipientId' in data) || (data.requestRecipientId is string && data.requestRecipientId.size() <= 128)) &&
              data.lastMessageAt is timestamp && data.lastMessageAt <= request.time &&
              data.createdAt is timestamp && data.createdAt <= request.time &&
              data.updatedAt is timestamp && data.updatedAt <= request.time;
@@ -230,7 +237,8 @@ service cloud.firestore {
                        incoming().keys().hasOnly([
                          'userId', 'email', 'displayName', 'handle', 'role', 'approvalStatus',
                          'notificationsEnabled', 'darkThemeEnabled', 'themeColorIndex', 'appLockEnabled',
-                         'appLockPinHash', 'lockOnBackground', 'biometricEnabled', 'blockedUserIds', 'createdAt', 'updatedAt'
+                         'appLockPinHash', 'lockOnBackground', 'biometricEnabled', 'blockedUserIds',
+                         'accountPrivacy', 'createdAt', 'updatedAt'
                        ]);
 
       allow update: if isSignedIn() &&
@@ -247,7 +255,8 @@ service cloud.firestore {
                            incoming().approvalStatus == existing().approvalStatus &&
                            incoming().diff(existing()).affectedKeys().hasOnly([
                              'displayName', 'handle', 'notificationsEnabled', 'darkThemeEnabled', 'themeColorIndex',
-                             'appLockEnabled', 'appLockPinHash', 'lockOnBackground', 'biometricEnabled', 'blockedUserIds', 'updatedAt'
+                             'appLockEnabled', 'appLockPinHash', 'lockOnBackground', 'biometricEnabled',
+                             'blockedUserIds', 'accountPrivacy', 'updatedAt'
                            ])
                          ) ||
                          (
@@ -280,7 +289,10 @@ service cloud.firestore {
                                  request.auth.uid == userId &&
                                  isValidChatPreference(incoming(), chatId) &&
                                  incoming().keys().hasAll(['chatId', 'wallpaperId', 'updatedAt']) &&
-                                 incoming().keys().hasOnly(['chatId', 'wallpaperId', 'pinned', 'muted', 'locked', 'updatedAt']);
+                                 incoming().keys().hasOnly([
+                                   'chatId', 'wallpaperId', 'customWallpaperBase64', 'wallpaperDimAlpha',
+                                   'pinned', 'muted', 'locked', 'updatedAt'
+                                 ]);
         allow delete: if isSignedIn() && isValidId(userId) && isValidId(chatId) && request.auth.uid == userId;
       }
     }
@@ -335,8 +347,8 @@ service cloud.firestore {
                        ]) &&
                        incoming().keys().hasOnly([
                          'userId', 'handle', 'displayName', 'bio', 'statusText',
-                         'avatarEmoji', 'avatarImageBase64', 'accentIndex', 'presenceStatus', 'lastActiveAt',
-                         'createdAt', 'updatedAt'
+                         'avatarEmoji', 'avatarImageBase64', 'accentIndex', 'presenceStatus',
+                         'accountPrivacy', 'lastActiveAt', 'createdAt', 'updatedAt'
                        ]);
 
       allow update: if isSignedIn() &&
@@ -348,7 +360,7 @@ service cloud.firestore {
                        incoming().createdAt == existing().createdAt &&
                        incoming().diff(existing()).affectedKeys().hasOnly([
                          'displayName', 'bio', 'statusText', 'avatarEmoji', 'avatarImageBase64', 'accentIndex',
-                         'presenceStatus', 'lastActiveAt', 'updatedAt'
+                         'presenceStatus', 'accountPrivacy', 'lastActiveAt', 'updatedAt'
                        ]);
 
       allow delete: if isSignedIn() && isValidHandle(handle) && existing().userId == request.auth.uid;
@@ -379,6 +391,7 @@ service cloud.firestore {
                          'participantHandles', 'joinableByCode', 'inviteCode', 'subtitle',
                          'lastMessageText', 'lastMessageSenderName', 'lastMessageSenderId', 'lastMessageAt',
                          'typingMap', 'lastReadAtByUser', 'unreadCounts', 'disappearingHours',
+                         'requestStatus', 'requestSenderId', 'requestRecipientId',
                          'createdAt', 'updatedAt'
                        ]);
 
@@ -399,6 +412,20 @@ service cloud.firestore {
                            incoming().diff(existing()).affectedKeys().hasOnly([
                              'lastMessageText', 'lastMessageSenderName', 'lastMessageSenderId', 'lastMessageAt',
                              'typingMap', 'lastReadAtByUser', 'unreadCounts', 'disappearingHours', 'updatedAt'
+                           ])
+                         ) ||
+                         (
+                           existing().roomType == 'direct' &&
+                           'requestRecipientId' in existing() &&
+                           request.auth.uid == existing().requestRecipientId &&
+                           incoming().participantIds == existing().participantIds &&
+                           incoming().participantNames == existing().participantNames &&
+                           incoming().participantHandles == existing().participantHandles &&
+                           incoming().joinableByCode == existing().joinableByCode &&
+                           incoming().title == existing().title &&
+                           incoming().diff(existing()).affectedKeys().hasOnly([
+                             'requestStatus', 'lastMessageText', 'lastMessageSenderName',
+                             'lastMessageSenderId', 'lastMessageAt', 'unreadCounts', 'updatedAt'
                            ])
                          ) ||
                          (

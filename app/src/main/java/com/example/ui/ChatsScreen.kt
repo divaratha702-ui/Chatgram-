@@ -33,12 +33,14 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.Campaign
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.DeleteSweep
 import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockOpen
+import androidx.compose.material.icons.filled.MarkChatUnread
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Notifications
 import androidx.compose.material.icons.filled.NotificationsNone
@@ -62,12 +64,14 @@ import androidx.compose.material3.FloatingActionButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -107,11 +111,14 @@ fun ChatsScreen(
     announcements: List<BroadcastAnnouncement>,
     searchedProfile: PublicProfile?,
     searchError: String?,
+    requesterProfiles: Map<String, PublicProfile>,
     lockedChatsUnlocked: Boolean,
     onRequestUnlockLockedChats: () -> Unit,
     onLockLockedFolder: () -> Unit,
     onLookupId: (String) -> Unit,
     onClearLookup: () -> Unit,
+    onLoadRequesterProfiles: (List<String>) -> Unit,
+    onRespondChatRequest: (ChatRoom, Boolean) -> Unit,
     onStartDirectChat: (String) -> Unit,
     onOpenChat: (String) -> Unit,
     onOpenNewChatSheet: () -> Unit,
@@ -515,6 +522,13 @@ fun ChatsScreen(
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.primary
                                     )
+                                    if (profile.accountPrivacy == "private") {
+                                        Text(
+                                            text = "🔒 Private · Sends message request",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.secondary
+                                        )
+                                    }
                                 }
                                 Button(
                                     onClick = {
@@ -524,7 +538,7 @@ fun ChatsScreen(
                                     },
                                     modifier = Modifier.height(48.dp)
                                 ) {
-                                    Text("Message")
+                                    Text(if (profile.accountPrivacy == "private") "Request" else "Message")
                                 }
                             }
                         }
@@ -586,12 +600,36 @@ fun ChatsScreen(
                         }
 
                         is UiState.Success -> {
-                            val lockedRooms = remember(chatsState.data, chatPrefsMap) {
-                                chatsState.data.filter { chatPrefsMap[it.id]?.locked == true }
+                            val incomingRequests = remember(chatsState.data, blockedIds, currentUserId) {
+                                chatsState.data.filter { room ->
+                                    if (room.roomType != "direct" || room.requestStatus != "pending" || room.requestRecipientId != currentUserId) {
+                                        return@filter false
+                                    }
+                                    val senderId = room.requestSenderId.ifBlank {
+                                        room.participantIds.firstOrNull { it != currentUserId }.orEmpty()
+                                    }
+                                    senderId !in blockedIds
+                                }
                             }
-                            val unlockedFiltered = remember(chatsState.data, chatPrefsMap, searchQuery, activeFilter, currentUserId) {
+                            LaunchedEffect(incomingRequests) {
+                                val handles = incomingRequests.mapNotNull { room ->
+                                    val senderId = room.requestSenderId.ifBlank {
+                                        room.participantIds.firstOrNull { it != currentUserId }.orEmpty()
+                                    }
+                                    room.participantHandles[senderId]
+                                }
+                                if (handles.isNotEmpty()) {
+                                    onLoadRequesterProfiles(handles)
+                                }
+                            }
+                            val incomingIds = remember(incomingRequests) { incomingRequests.map { it.id }.toSet() }
+                            val lockedRooms = remember(chatsState.data, chatPrefsMap, incomingIds) {
+                                chatsState.data.filter { chatPrefsMap[it.id]?.locked == true && it.id !in incomingIds }
+                            }
+                            val unlockedFiltered = remember(chatsState.data, chatPrefsMap, incomingIds, searchQuery, activeFilter, currentUserId) {
                                 chatsState.data
                                     .filter { room ->
+                                        if (room.id in incomingIds) return@filter false
                                         val pref = chatPrefsMap[room.id]
                                         if (pref?.locked == true) return@filter false
                                         val unread = room.unreadCounts[currentUserId] ?: 0L
@@ -614,7 +652,7 @@ fun ChatsScreen(
                                     }
                             }
 
-                            if (unlockedFiltered.isEmpty() && lockedRooms.isEmpty()) {
+                            if (unlockedFiltered.isEmpty() && lockedRooms.isEmpty() && incomingRequests.isEmpty()) {
                                 Column(
                                     modifier = Modifier
                                         .fillMaxSize()
@@ -652,6 +690,47 @@ fun ChatsScreen(
                                     verticalArrangement = Arrangement.spacedBy(10.dp),
                                     modifier = Modifier.fillMaxSize()
                                 ) {
+                                    if (incomingRequests.isNotEmpty() && searchQuery.isBlank()) {
+                                        item(key = "message_requests_header") {
+                                            Row(
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(top = 4.dp, bottom = 2.dp)
+                                            ) {
+                                                Icon(
+                                                    imageVector = Icons.Filled.MarkChatUnread,
+                                                    contentDescription = null,
+                                                    tint = MaterialTheme.colorScheme.secondary,
+                                                    modifier = Modifier.size(18.dp)
+                                                )
+                                                Text(
+                                                    text = "Message Requests (${incomingRequests.size})",
+                                                    style = MaterialTheme.typography.titleSmall,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = MaterialTheme.colorScheme.secondary
+                                                )
+                                            }
+                                        }
+                                        items(incomingRequests, key = { "req_${it.id}" }) { reqRoom ->
+                                            val senderId = reqRoom.requestSenderId.ifBlank {
+                                                reqRoom.participantIds.firstOrNull { it != currentUserId }.orEmpty()
+                                            }
+                                            val senderHandle = reqRoom.participantHandles[senderId].orEmpty()
+                                            val senderProfile = requesterProfiles[senderId]
+                                                ?: requesterProfiles[senderHandle.lowercase()]
+                                            MessageRequestCard(
+                                                room = reqRoom,
+                                                currentUserId = currentUserId,
+                                                senderProfile = senderProfile,
+                                                onInspect = { onOpenChat(reqRoom.id) },
+                                                onAccept = { onRespondChatRequest(reqRoom, true) },
+                                                onDecline = { onRespondChatRequest(reqRoom, false) }
+                                            )
+                                        }
+                                    }
+
                                     if (lockedRooms.isNotEmpty() && searchQuery.isBlank()) {
                                         item(key = "locked_chats_folder") {
                                             NeonGlassCard(
@@ -958,6 +1037,21 @@ private fun ChatRoomCard(
                                 modifier = Modifier.size(14.dp)
                             )
                         }
+                        if (room.requestStatus == "pending") {
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Surface(
+                                shape = RoundedCornerShape(50),
+                                color = MaterialTheme.colorScheme.secondary.copy(alpha = 0.16f)
+                            ) {
+                                Text(
+                                    text = "Pending",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.secondary,
+                                    fontWeight = FontWeight.SemiBold,
+                                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
                     }
                     Spacer(modifier = Modifier.width(6.dp))
                     Text(
@@ -1093,3 +1187,133 @@ private fun ChatRoomCard(
         }
     }
 }
+
+@Composable
+private fun MessageRequestCard(
+    room: ChatRoom,
+    currentUserId: String,
+    senderProfile: PublicProfile?,
+    onInspect: () -> Unit,
+    onAccept: () -> Unit,
+    onDecline: () -> Unit
+) {
+    val senderId = room.requestSenderId.ifBlank {
+        room.participantIds.firstOrNull { it != currentUserId }.orEmpty()
+    }
+    val displayName = senderProfile?.displayName?.ifBlank { null }
+        ?: room.participantNames[senderId]?.ifBlank { null }
+        ?: resolveChatTitle(room, currentUserId)
+    val handle = senderProfile?.handle?.ifBlank { null }
+        ?: room.participantHandles[senderId].orEmpty()
+    val accent = senderProfile?.accentIndex
+        ?: (room.id.hashCode().let { if (it < 0) -it else it } % 8).toLong()
+    val bioPreview = senderProfile?.bio?.ifBlank { null } ?: senderProfile?.statusText.orEmpty()
+
+    NeonGlassCard(
+        onClick = onInspect,
+        shape = RoundedCornerShape(22.dp),
+        highlightBorder = true,
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("message_request_card_${room.id}")
+    ) {
+        Column(
+            modifier = Modifier.padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                ChatgramAvatar(
+                    emoji = senderProfile?.avatarEmoji?.ifBlank { "💬" } ?: "💬",
+                    accentIndex = accent,
+                    size = 48.dp,
+                    hasRing = true,
+                    imageBase64 = senderProfile?.avatarImageBase64.orEmpty()
+                )
+                Spacer(modifier = Modifier.width(12.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = displayName,
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Text(
+                            text = formatRelativeTimestamp(room.lastMessageAt ?: room.updatedAt),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.secondary
+                        )
+                    }
+                    if (handle.isNotBlank()) {
+                        Text(
+                            text = "@$handle",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                    if (bioPreview.isNotBlank()) {
+                        Text(
+                            text = bioPreview,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Text(
+                        text = room.lastMessageText.ifBlank { "Sent you a message request" },
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                OutlinedButton(
+                    onClick = onDecline,
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(48.dp)
+                        .testTag("decline_request_btn_${room.id}")
+                ) {
+                    Icon(Icons.Filled.Close, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("Decline", maxLines = 1)
+                }
+                OutlinedButton(
+                    onClick = onInspect,
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(48.dp)
+                        .testTag("inspect_request_btn_${room.id}")
+                ) {
+                    Text("View", maxLines = 1)
+                }
+                Button(
+                    onClick = onAccept,
+                    modifier = Modifier
+                        .weight(1.2f)
+                        .height(48.dp)
+                        .testTag("accept_request_btn_${room.id}")
+                ) {
+                    Icon(Icons.Filled.Check, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text("Accept", maxLines = 1)
+                }
+            }
+        }
+    }
+}
+

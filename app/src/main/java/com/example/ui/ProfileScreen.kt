@@ -47,6 +47,7 @@ import androidx.compose.material.icons.filled.Fingerprint
 import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Shield
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -115,6 +116,7 @@ fun ProfileScreen(
     onSaveAppLock: (Boolean, String?, Boolean, Boolean) -> Unit,
     onLockNow: () -> Unit,
     onUpdateTheme: (Boolean, Long) -> Unit,
+    onSetAccountPrivacy: (Boolean) -> Unit,
     onUnblockUser: (String) -> Unit,
     onNotify: (String) -> Unit
 ) {
@@ -215,6 +217,7 @@ fun ProfileScreen(
 
     val emojiChoices = listOf("💬", "👑", "🚀", "⚡", "🎨", "🎧", "☕", "🔥")
     val blockedIds = userAccount?.blockedUserIds.orEmpty()
+    val isPrivateAccount = userAccount?.accountPrivacy == "private"
     val darkThemeEnabled = userAccount?.darkThemeEnabled ?: true
     val activeColorIndex = (userAccount?.themeColorIndex ?: 0L).toInt()
     val activePreset = ChatgramThemePreset.fromIndex(activeColorIndex)
@@ -335,7 +338,7 @@ fun ProfileScreen(
                             ProfileGroupedRow(
                                 icon = Icons.Filled.Shield,
                                 title = "Privacy & Security",
-                                subtitle = "App Lock PIN, biometrics, alerts & blocked contacts",
+                                subtitle = "${if (isPrivateAccount) "Private Account" else "Public Account"} · App Lock & alerts",
                                 tag = "open_privacy_settings_button",
                                 onClick = { subPage = ProfileSubPage.PRIVACY }
                             )
@@ -664,6 +667,114 @@ fun ProfileScreen(
                         title = "Privacy & Security",
                         onBack = { subPage = ProfileSubPage.MAIN }
                     )
+
+                    NeonGlassCard(
+                        shape = RoundedCornerShape(22.dp),
+                        highlightBorder = isPrivateAccount,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(
+                                        imageVector = if (isPrivateAccount) Icons.Filled.Lock else Icons.Filled.Public,
+                                        contentDescription = null,
+                                        tint = if (isPrivateAccount) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.primary
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(
+                                        text = "Account Privacy",
+                                        style = MaterialTheme.typography.titleMedium,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
+                                Surface(
+                                    shape = RoundedCornerShape(50),
+                                    color = (if (isPrivateAccount) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.primary).copy(alpha = 0.16f)
+                                ) {
+                                    Text(
+                                        text = if (isPrivateAccount) "Private" else "Public",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.Bold,
+                                        color = if (isPrivateAccount) MaterialTheme.colorScheme.secondary else MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                    )
+                                }
+                            }
+
+                            Text(
+                                text = if (isPrivateAccount) {
+                                    "New people who message you wait in Message Requests until you check who they are and tap Accept."
+                                } else {
+                                    "Anyone searching your @id can message you directly right away."
+                                },
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Surface(
+                                    onClick = { if (isPrivateAccount && !isBusy) onSetAccountPrivacy(false) },
+                                    shape = RoundedCornerShape(16.dp),
+                                    color = if (!isPrivateAccount) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)
+                                    else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                                    border = if (!isPrivateAccount) BorderStroke(1.5.dp, MaterialTheme.colorScheme.primary) else null,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("privacy_public_button")
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.Center
+                                    ) {
+                                        Icon(Icons.Filled.Public, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text(
+                                            text = "Public",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            fontWeight = if (!isPrivateAccount) FontWeight.Bold else FontWeight.Medium
+                                        )
+                                    }
+                                }
+
+                                Surface(
+                                    onClick = { if (!isPrivateAccount && !isBusy) onSetAccountPrivacy(true) },
+                                    shape = RoundedCornerShape(16.dp),
+                                    color = if (isPrivateAccount) MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.65f)
+                                    else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                                    border = if (isPrivateAccount) BorderStroke(1.5.dp, MaterialTheme.colorScheme.secondary) else null,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .testTag("privacy_private_button")
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.Center
+                                    ) {
+                                        Icon(Icons.Filled.Lock, contentDescription = null, modifier = Modifier.size(18.dp))
+                                        Spacer(modifier = Modifier.width(6.dp))
+                                        Text(
+                                            text = "Private",
+                                            style = MaterialTheme.typography.labelLarge,
+                                            fontWeight = if (isPrivateAccount) FontWeight.Bold else FontWeight.Medium
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
 
                     NeonGlassCard(
                         shape = RoundedCornerShape(18.dp),

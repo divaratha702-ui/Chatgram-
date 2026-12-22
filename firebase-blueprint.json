@@ -19,6 +19,7 @@
         "lockOnBackground": { "type": "boolean", "description": "Auto-lock when app returns from background." },
         "biometricEnabled": { "type": "boolean", "description": "Whether Fingerprint/Face unlock is enabled for App and Chat Lock." },
         "blockedUserIds": { "type": "array", "description": "List of blocked user UIDs." },
+        "accountPrivacy": { "type": "string", "enum": ["public", "private"], "description": "Whether direct messages from new senders require approval." },
         "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on creation." },
         "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp on update." }
       },
@@ -52,6 +53,8 @@
       "properties": {
         "chatId": { "type": "string", "description": "Target chat ID." },
         "wallpaperId": { "type": "string", "description": "Selected wallpaper theme key." },
+        "customWallpaperBase64": { "type": "string", "description": "Optional compressed custom gallery photo wallpaper." },
+        "wallpaperDimAlpha": { "type": "integer", "description": "Background dim percentage (0..85) over custom wallpaper." },
         "pinned": { "type": "boolean", "description": "Whether chat is pinned to top." },
         "muted": { "type": "boolean", "description": "Whether notifications are muted." },
         "locked": { "type": "boolean", "description": "Whether individual chat requires PIN/biometric unlock." },
@@ -73,6 +76,7 @@
         "avatarImageBase64": { "type": "string", "description": "Optional compressed JPEG profile photo." },
         "accentIndex": { "type": "integer", "description": "Color accent index (0..7)." },
         "presenceStatus": { "type": "string", "enum": ["online", "offline"], "description": "Current live presence." },
+        "accountPrivacy": { "type": "string", "enum": ["public", "private"], "description": "Public vs Private message request visibility." },
         "lastActiveAt": { "type": "string", "format": "date-time", "description": "Last seen server timestamp." },
         "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on creation." },
         "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp on update." }
@@ -104,6 +108,9 @@
         "lastReadAtByUser": { "type": "object", "description": "Map of UID to server timestamp of last read." },
         "unreadCounts": { "type": "object", "description": "Map of UID to unread message count." },
         "disappearingHours": { "type": "integer", "description": "0 = off, 24 = 24h, 168 = 7d auto-expire timer." },
+        "requestStatus": { "type": "string", "enum": ["accepted", "pending", "declined"], "description": "Message request approval state for private accounts." },
+        "requestSenderId": { "type": "string", "description": "UID of the sender who initiated a private message request." },
+        "requestRecipientId": { "type": "string", "description": "UID of the private account recipient who reviews the request." },
         "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp on creation." },
         "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp on update." }
       },
