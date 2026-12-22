@@ -521,7 +521,7 @@ private fun ReelPageItem(
 ) {
     var isPaused by remember(reel.videoId) { mutableStateOf(false) }
     var isVideoReady by remember(reel.videoId) { mutableStateOf(false) }
-    var embedFailed by remember(reel.videoId) { mutableStateOf(false) }
+    var isFallbackWebMode by remember(reel.videoId) { mutableStateOf(false) }
     var expandTitle by remember(reel.videoId) { mutableStateOf(false) }
     var showPauseIndicator by remember { mutableStateOf(false) }
     var heartBurstCounter by remember { mutableStateOf(0) }
@@ -533,6 +533,7 @@ private fun ReelPageItem(
         if (!isActivePage) {
             isPaused = false
             isVideoReady = false
+            isFallbackWebMode = false
         }
     }
 
@@ -572,39 +573,42 @@ private fun ReelPageItem(
             modifier = Modifier.fillMaxSize()
         )
 
-        // Active YouTube IFrame WebView
-        if (isActivePage && !embedFailed) {
+        // Active YouTube Player WebView (IFrame embed with automatic in-app Shorts fallback)
+        if (isActivePage) {
             YouTubeReelWebView(
                 videoId = reel.videoId,
                 isMuted = isMuted,
                 isPaused = isPaused,
                 onVideoPlaying = { isVideoReady = true },
-                onEmbedError = { embedFailed = true },
+                onFallbackActivated = {
+                    isFallbackWebMode = true
+                    isVideoReady = true
+                },
                 modifier = Modifier
                     .fillMaxSize()
                     .alpha(if (isVideoReady) 1f else 0.01f)
             )
         }
 
-        // Gesture layer (Single tap = pause/play, Double tap = heart burst like)
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .pointerInput(reel.videoId, embedFailed) {
-                    detectTapGestures(
-                        onTap = {
-                            if (!embedFailed) {
+        // Gesture layer in IFrame mode (Single tap = pause/play, Double tap = heart burst like)
+        if (!isFallbackWebMode) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .pointerInput(reel.videoId) {
+                        detectTapGestures(
+                            onTap = {
                                 isPaused = !isPaused
                                 showPauseIndicator = true
+                            },
+                            onDoubleTap = {
+                                onLikeIfNotLiked()
+                                heartBurstCounter += 1
                             }
-                        },
-                        onDoubleTap = {
-                            onLikeIfNotLiked()
-                            heartBurstCounter += 1
-                        }
-                    )
-                }
-        )
+                        )
+                    }
+            )
+        }
 
         // Top & bottom gradient scrims for crisp contrast
         Box(
@@ -623,8 +627,8 @@ private fun ReelPageItem(
                 )
         )
 
-        // Center loading / pause / embed-fallback indicator
-        if (isActivePage && !isVideoReady && !embedFailed) {
+        // Center loading / pause indicator
+        if (isActivePage && !isVideoReady) {
             CircularProgressIndicator(
                 color = Color.White.copy(alpha = 0.85f),
                 strokeWidth = 3.dp,
@@ -632,54 +636,7 @@ private fun ReelPageItem(
                     .align(Alignment.Center)
                     .size(38.dp)
             )
-        }
-
-        if (embedFailed) {
-            Surface(
-                onClick = onOpenExternal,
-                shape = RoundedCornerShape(24.dp),
-                color = Color.Black.copy(alpha = 0.78f),
-                modifier = Modifier
-                    .align(Alignment.Center)
-                    .padding(horizontal = 24.dp)
-            ) {
-                Column(
-                    modifier = Modifier.padding(horizontal = 22.dp, vertical = 18.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Filled.SmartDisplay,
-                        contentDescription = null,
-                        tint = Color(0xFFFF3B6B),
-                        modifier = Modifier.size(40.dp)
-                    )
-                    Text(
-                        text = "Creator restricted in-app embed",
-                        style = MaterialTheme.typography.titleSmall,
-                        fontWeight = FontWeight.Bold,
-                        color = Color.White
-                    )
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        Text(
-                            text = "Watch on YouTube",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = Color(0xFF38BDF8),
-                            fontWeight = FontWeight.SemiBold
-                        )
-                        Icon(
-                            imageVector = Icons.Filled.OpenInNew,
-                            contentDescription = null,
-                            tint = Color(0xFF38BDF8),
-                            modifier = Modifier.size(16.dp)
-                        )
-                    }
-                }
-            }
-        } else if (isPaused || showPauseIndicator) {
+        } else if (!isFallbackWebMode && (isPaused || showPauseIndicator)) {
             Surface(
                 shape = CircleShape,
                 color = Color.Black.copy(alpha = 0.58f),
@@ -996,7 +953,7 @@ fun YouTubeReelPlayerDialog(
     var isMuted by remember(videoId) { mutableStateOf(false) }
     var isPaused by remember(videoId) { mutableStateOf(false) }
     var isReady by remember(videoId) { mutableStateOf(false) }
-    var embedFailed by remember(videoId) { mutableStateOf(false) }
+    var isFallbackWebMode by remember(videoId) { mutableStateOf(false) }
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -1014,56 +971,38 @@ fun YouTubeReelPlayerDialog(
                 modifier = Modifier.fillMaxSize()
             )
 
-            if (!embedFailed) {
-                YouTubeReelWebView(
-                    videoId = videoId,
-                    isMuted = isMuted,
-                    isPaused = isPaused,
-                    onVideoPlaying = { isReady = true },
-                    onEmbedError = { embedFailed = true },
+            YouTubeReelWebView(
+                videoId = videoId,
+                isMuted = isMuted,
+                isPaused = isPaused,
+                onVideoPlaying = { isReady = true },
+                onFallbackActivated = {
+                    isFallbackWebMode = true
+                    isReady = true
+                },
+                modifier = Modifier
+                    .fillMaxSize()
+                    .alpha(if (isReady) 1f else 0.01f)
+            )
+
+            if (!isFallbackWebMode) {
+                Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .alpha(if (isReady) 1f else 0.01f)
+                        .pointerInput(videoId) {
+                            detectTapGestures(
+                                onTap = { isPaused = !isPaused }
+                            )
+                        }
                 )
             }
 
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .pointerInput(videoId, embedFailed) {
-                        detectTapGestures(
-                            onTap = { if (!embedFailed) isPaused = !isPaused }
-                        )
-                    }
-            )
-
-            if (!isReady && !embedFailed) {
+            if (!isReady) {
                 CircularProgressIndicator(
                     color = Color.White,
                     modifier = Modifier.align(Alignment.Center)
                 )
-            }
-
-            if (embedFailed) {
-                Button(
-                    onClick = {
-                        runCatching {
-                            context.startActivity(
-                                Intent(Intent.ACTION_VIEW, Uri.parse("https://www.youtube.com/shorts/$videoId"))
-                            )
-                        }
-                    },
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = Color(0xFFFF3B6B),
-                        contentColor = Color.White
-                    ),
-                    modifier = Modifier.align(Alignment.Center)
-                ) {
-                    Icon(Icons.Filled.OpenInNew, contentDescription = null)
-                    Spacer(modifier = Modifier.width(8.dp))
-                    Text("Watch on YouTube")
-                }
-            } else if (isPaused) {
+            } else if (!isFallbackWebMode && isPaused) {
                 Surface(
                     shape = CircleShape,
                     color = Color.Black.copy(alpha = 0.6f),
@@ -1143,13 +1082,17 @@ private fun YouTubeReelWebView(
     isMuted: Boolean,
     isPaused: Boolean,
     onVideoPlaying: () -> Unit,
-    onEmbedError: () -> Unit,
+    onFallbackActivated: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
+    val safeId = remember(videoId) { videoId.replace(Regex("[^A-Za-z0-9_-]"), "") }
+    val embedOrigin = "https://chato-app.web.app"
     var webViewRef by remember(videoId) { mutableStateOf<WebView?>(null) }
     var hostPaused by remember(videoId) { mutableStateOf(false) }
+    var useMobileWebFallback by remember(videoId) { mutableStateOf(false) }
+    var hasStartedPlayback by remember(videoId) { mutableStateOf(false) }
 
     DisposableEffect(lifecycleOwner, videoId) {
         val observer = LifecycleEventObserver { _, event ->
@@ -1175,13 +1118,32 @@ private fun YouTubeReelWebView(
         }
     }
 
-    LaunchedEffect(isMuted, videoId) {
-        webViewRef?.evaluateJavascript("if(window.chatoSetMuted){chatoSetMuted(${if (isMuted) "true" else "false"});}", null)
+    LaunchedEffect(videoId, useMobileWebFallback) {
+        if (!useMobileWebFallback) {
+            delay(4500L)
+            if (!hasStartedPlayback && !useMobileWebFallback) {
+                useMobileWebFallback = true
+                onFallbackActivated()
+                webViewRef?.loadUrl("https://m.youtube.com/shorts/$safeId")
+            }
+        }
     }
 
-    LaunchedEffect(isPaused, hostPaused, videoId) {
+    LaunchedEffect(isMuted, videoId, useMobileWebFallback) {
+        webViewRef?.evaluateJavascript(
+            "if(window.chatoSetMuted){chatoSetMuted(${if (isMuted) "true" else "false"});}" +
+                "else{document.querySelectorAll('video').forEach(function(v){v.muted=${if (isMuted) "true" else "false"};});}",
+            null
+        )
+    }
+
+    LaunchedEffect(isPaused, hostPaused, videoId, useMobileWebFallback) {
         val shouldPause = isPaused || hostPaused
-        webViewRef?.evaluateJavascript("if(window.chatoSetPaused){chatoSetPaused(${if (shouldPause) "true" else "false"});}", null)
+        webViewRef?.evaluateJavascript(
+            "if(window.chatoSetPaused){chatoSetPaused(${if (shouldPause) "true" else "false"});}" +
+                "else{document.querySelectorAll('video').forEach(function(v){if(${if (shouldPause) "true" else "false"})v.pause();else v.play().catch(function(){});});}",
+            null
+        )
     }
 
     DisposableEffect(videoId) {
@@ -1195,8 +1157,7 @@ private fun YouTubeReelWebView(
         }
     }
 
-    val htmlPayload = remember(videoId) {
-        val safeId = videoId.replace(Regex("[^A-Za-z0-9_-]"), "")
+    val htmlPayload = remember(safeId) {
         val initialMute = if (isMuted) 1 else 0
         """
         <!DOCTYPE html>
@@ -1233,7 +1194,7 @@ private fun YouTubeReelWebView(
                   fs: 0,
                   iv_load_policy: 3,
                   enablejsapi: 1,
-                  origin: 'https://www.youtube.com'
+                  origin: '$embedOrigin'
                 },
                 events: {
                   onReady: function(e) {
@@ -1285,28 +1246,81 @@ private fun YouTubeReelWebView(
                     useWideViewPort = true
                     loadWithOverviewMode = true
                     mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+                    userAgentString = userAgentString.replace("; wv", "")
                 }
                 webChromeClient = WebChromeClient()
                 webViewClient = object : WebViewClient() {
                     override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
-                        return true
+                        val url = request?.url ?: return true
+                        val scheme = url.scheme.orEmpty().lowercase()
+                        if (scheme != "http" && scheme != "https") {
+                            return true
+                        }
+                        val host = url.host.orEmpty().lowercase()
+                        val allowInApp = host.contains("youtube.com") ||
+                            host.contains("youtu.be") ||
+                            host.contains("googlevideo.com") ||
+                            host.contains("ytimg.com") ||
+                            host.contains("chato-app.web.app")
+                        return !allowInApp
+                    }
+
+                    override fun onPageFinished(view: WebView?, url: String?) {
+                        super.onPageFinished(view, url)
+                        if (url?.contains("m.youtube.com/shorts") == true) {
+                            val cleanCssAndPlayJs = """
+                                (function(){
+                                  if (!document.getElementById('chato-shorts-css')) {
+                                    var st = document.createElement('style');
+                                    st.id = 'chato-shorts-css';
+                                    st.innerHTML = 'ytm-mobile-topbar-renderer,ytm-pivot-bar-renderer,#header-bar,.mobile-topbar-header,ytm-upsell-dialog-renderer,ytm-bottom-sheet-renderer,.open-app-button,ytm-reel-action-bar-view-model,.reel-player-header{display:none!important;visibility:hidden!important;} body{background:#000!important;}';
+                                    document.head.appendChild(st);
+                                  }
+                                  var attempts = 0;
+                                  var timer = setInterval(function(){
+                                    attempts++;
+                                    var v = document.querySelector('video');
+                                    if (v) {
+                                      v.loop = true;
+                                      v.muted = ${if (isMuted) "true" else "false"};
+                                      v.play().catch(function(){});
+                                      if (window.ChatoBridge && !v.paused) {
+                                        window.ChatoBridge.onPlaying();
+                                        clearInterval(timer);
+                                      }
+                                    }
+                                    if (attempts > 25) clearInterval(timer);
+                                  }, 250);
+                                })();
+                            """.trimIndent()
+                            view?.evaluateJavascript(cleanCssAndPlayJs, null)
+                        }
                     }
                 }
                 addJavascriptInterface(
                     object {
                         @JavascriptInterface
                         fun onPlaying() {
-                            post { onVideoPlaying() }
+                            post {
+                                hasStartedPlayback = true
+                                onVideoPlaying()
+                            }
                         }
 
                         @JavascriptInterface
                         fun onEmbedError(code: Int) {
-                            post { onEmbedError() }
+                            post {
+                                if (!useMobileWebFallback) {
+                                    useMobileWebFallback = true
+                                    onFallbackActivated()
+                                    loadUrl("https://m.youtube.com/shorts/$safeId")
+                                }
+                            }
                         }
                     },
                     "ChatoBridge"
                 )
-                loadDataWithBaseURL("https://www.youtube.com", htmlPayload, "text/html", "utf-8", null)
+                loadDataWithBaseURL(embedOrigin, htmlPayload, "text/html", "utf-8", embedOrigin)
                 webViewRef = this
             }
         },
