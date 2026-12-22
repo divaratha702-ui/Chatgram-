@@ -1,0 +1,1315 @@
+package com.example.ui
+
+import android.annotation.SuppressLint
+import android.content.Intent
+import android.net.Uri
+import android.webkit.JavascriptInterface
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceRequest
+import android.webkit.WebSettings
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.pager.VerticalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.automirrored.filled.VolumeOff
+import androidx.compose.material.icons.automirrored.filled.VolumeUp
+import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.OpenInNew
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.SmartDisplay
+import androidx.compose.material.icons.outlined.BookmarkBorder
+import androidx.compose.material.icons.outlined.FavoriteBorder
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import coil.compose.AsyncImage
+import com.example.data.ChatRoom
+import com.example.data.UiState
+import com.example.media.ReelCategory
+import com.example.media.YouTubeReelItem
+import com.example.ui.theme.SyneBrandFamily
+import kotlinx.coroutines.delay
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun ReelsScreen(
+    currentUserId: String,
+    reelsState: UiState<List<YouTubeReelItem>>,
+    selectedCategory: ReelCategory,
+    searchQuery: String,
+    isLoadingMore: Boolean,
+    likedReelIds: Set<String>,
+    savedReelIds: Set<String>,
+    chatsState: UiState<List<ChatRoom>>,
+    onLoadIfNeeded: () -> Unit,
+    onSelectCategory: (ReelCategory) -> Unit,
+    onSearch: (String) -> Unit,
+    onRefresh: () -> Unit,
+    onLoadMore: () -> Unit,
+    onToggleLike: (String) -> Unit,
+    onToggleSave: (YouTubeReelItem) -> Unit,
+    onShareToChat: (ChatRoom, YouTubeReelItem) -> Unit,
+    onNotify: (String) -> Unit
+) {
+    val context = LocalContext.current
+    val keyboard = LocalSoftwareKeyboardController.current
+
+    LaunchedEffect(Unit) {
+        onLoadIfNeeded()
+    }
+
+    var showSearchBar by remember { mutableStateOf(false) }
+    var searchDraft by remember(searchQuery) { mutableStateOf(searchQuery) }
+    var isMuted by remember { mutableStateOf(false) }
+    var sharingReel by remember { mutableStateOf<YouTubeReelItem?>(null) }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color(0xFF06080E))
+    ) {
+        when (reelsState) {
+            is UiState.Loading -> {
+                Column(
+                    modifier = Modifier.align(Alignment.Center),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    CircularProgressIndicator(color = Color(0xFFFF3B6B))
+                    Text(
+                        text = "Loading Reels…",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = Color.White.copy(alpha = 0.85f)
+                    )
+                }
+            }
+
+            is UiState.Error -> {
+                Column(
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .padding(horizontal = 28.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.SmartDisplay,
+                        contentDescription = null,
+                        tint = Color(0xFFFF3B6B),
+                        modifier = Modifier.size(52.dp)
+                    )
+                    Text(
+                        text = "Could not load Reels",
+                        style = MaterialTheme.typography.titleMedium,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White
+                    )
+                    Text(
+                        text = reelsState.message,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = Color.White.copy(alpha = 0.78f)
+                    )
+                    Button(
+                        onClick = onRefresh,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = Color(0xFFFF3B6B),
+                            contentColor = Color.White
+                        ),
+                        modifier = Modifier.testTag("reels_retry_button")
+                    ) {
+                        Text("Try Again")
+                    }
+                }
+            }
+
+            is UiState.Success -> {
+                val reels = reelsState.data
+                if (reels.isEmpty()) {
+                    Column(
+                        modifier = Modifier
+                            .align(Alignment.Center)
+                            .padding(horizontal = 28.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Icon(
+                            imageVector = if (selectedCategory == ReelCategory.SAVED) Icons.Filled.Bookmark else Icons.Filled.SmartDisplay,
+                            contentDescription = null,
+                            tint = Color.White.copy(alpha = 0.75f),
+                            modifier = Modifier.size(52.dp)
+                        )
+                        Text(
+                            text = if (selectedCategory == ReelCategory.SAVED) {
+                                "No saved Reels yet"
+                            } else {
+                                "No Shorts found"
+                            },
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = Color.White
+                        )
+                        Text(
+                            text = if (selectedCategory == ReelCategory.SAVED) {
+                                "Tap the Bookmark icon on any Reel to save it here."
+                            } else {
+                                "Try another category or search keyword."
+                            },
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = Color.White.copy(alpha = 0.72f)
+                        )
+                        if (selectedCategory != ReelCategory.SAVED) {
+                            OutlinedButton(
+                                onClick = onRefresh,
+                                colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White)
+                            ) {
+                                Text("Refresh")
+                            }
+                        }
+                    }
+                } else {
+                    val pagerState = rememberPagerState(pageCount = { reels.size })
+
+                    LaunchedEffect(pagerState.currentPage, reels.size) {
+                        if (reels.isNotEmpty() && pagerState.currentPage >= reels.lastIndex - 2) {
+                            onLoadMore()
+                        }
+                    }
+
+                    VerticalPager(
+                        state = pagerState,
+                        beyondViewportPageCount = 1,
+                        key = { idx -> reels[idx].videoId },
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .testTag("reels_vertical_pager")
+                    ) { pageIndex ->
+                        val reel = reels[pageIndex]
+                        val isActivePage = pagerState.currentPage == pageIndex && sharingReel == null
+                        val isLiked = reel.videoId in likedReelIds
+                        val isSaved = reel.videoId in savedReelIds
+
+                        ReelPageItem(
+                            reel = reel,
+                            isActivePage = isActivePage,
+                            isMuted = isMuted,
+                            isLiked = isLiked,
+                            isSaved = isSaved,
+                            onToggleMute = { isMuted = !isMuted },
+                            onToggleLike = { onToggleLike(reel.videoId) },
+                            onLikeIfNotLiked = {
+                                if (!isLiked) onToggleLike(reel.videoId)
+                            },
+                            onToggleSave = { onToggleSave(reel) },
+                            onShare = { sharingReel = reel },
+                            onOpenExternal = {
+                                runCatching {
+                                    context.startActivity(
+                                        Intent(Intent.ACTION_VIEW, Uri.parse(reel.shortsUrl))
+                                    )
+                                }.onFailure {
+                                    onNotify("Could not open YouTube link")
+                                }
+                            }
+                        )
+                    }
+
+                    if (isLoadingMore) {
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = Color.Black.copy(alpha = 0.65f),
+                            modifier = Modifier
+                                .align(Alignment.BottomCenter)
+                                .padding(bottom = 14.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(14.dp),
+                                    strokeWidth = 2.dp,
+                                    color = Color.White
+                                )
+                                Text(
+                                    text = "Loading more…",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Color.White
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // Floating top bar overlay (title + search + category pills)
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .align(Alignment.TopCenter)
+                .background(
+                    Brush.verticalGradient(
+                        colors = listOf(
+                            Color.Black.copy(alpha = 0.72f),
+                            Color.Black.copy(alpha = 0.30f),
+                            Color.Transparent
+                        )
+                    )
+                )
+                .statusBarsPadding()
+                .padding(top = 8.dp, bottom = 10.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = "Reels",
+                        fontFamily = SyneBrandFamily,
+                        fontWeight = FontWeight.ExtraBold,
+                        fontSize = 24.sp,
+                        color = Color.White
+                    )
+                    if (searchQuery.isNotBlank()) {
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = Color(0xFFFF3B6B).copy(alpha = 0.85f)
+                        ) {
+                            Text(
+                                text = searchQuery,
+                                style = MaterialTheme.typography.labelSmall,
+                                fontWeight = FontWeight.SemiBold,
+                                color = Color.White,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                            )
+                        }
+                    }
+                }
+
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    IconButton(
+                        onClick = { showSearchBar = !showSearchBar },
+                        modifier = Modifier.testTag("reels_search_toggle")
+                    ) {
+                        Icon(
+                            imageVector = if (showSearchBar) Icons.Filled.Close else Icons.Filled.Search,
+                            contentDescription = "Search Reels",
+                            tint = Color.White
+                        )
+                    }
+                    IconButton(
+                        onClick = onRefresh,
+                        modifier = Modifier.testTag("reels_refresh_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Refresh,
+                            contentDescription = "Refresh Reels",
+                            tint = Color.White
+                        )
+                    }
+                }
+            }
+
+            AnimatedVisibility(visible = showSearchBar) {
+                OutlinedTextField(
+                    value = searchDraft,
+                    onValueChange = { searchDraft = it },
+                    placeholder = {
+                        Text("Search Shorts (e.g., Tamil, Comedy, Songs)…", color = Color.White.copy(alpha = 0.65f))
+                    },
+                    singleLine = true,
+                    leadingIcon = {
+                        Icon(Icons.Filled.Search, contentDescription = null, tint = Color.White)
+                    },
+                    trailingIcon = {
+                        if (searchDraft.isNotBlank()) {
+                            IconButton(
+                                onClick = {
+                                    searchDraft = ""
+                                    onSearch("")
+                                }
+                            ) {
+                                Icon(Icons.Filled.Close, contentDescription = "Clear search", tint = Color.White)
+                            }
+                        }
+                    },
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                    keyboardActions = KeyboardActions(
+                        onSearch = {
+                            keyboard?.hide()
+                            onSearch(searchDraft)
+                            showSearchBar = false
+                        }
+                    ),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedTextColor = Color.White,
+                        unfocusedTextColor = Color.White,
+                        focusedBorderColor = Color(0xFFFF3B6B),
+                        unfocusedBorderColor = Color.White.copy(alpha = 0.4f),
+                        focusedContainerColor = Color.Black.copy(alpha = 0.55f),
+                        unfocusedContainerColor = Color.Black.copy(alpha = 0.45f)
+                    ),
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp)
+                        .testTag("reels_search_input")
+                )
+            }
+
+            LazyRow(
+                contentPadding = PaddingValues(horizontal = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                items(ReelCategory.entries) { cat ->
+                    val selected = selectedCategory == cat && searchQuery.isBlank()
+                    FilterChip(
+                        selected = selected,
+                        onClick = {
+                            searchDraft = ""
+                            showSearchBar = false
+                            onSelectCategory(cat)
+                        },
+                        label = {
+                            Text(
+                                text = cat.label,
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                            )
+                        },
+                        colors = FilterChipDefaults.filterChipColors(
+                            containerColor = Color.Black.copy(alpha = 0.45f),
+                            labelColor = Color.White.copy(alpha = 0.88f),
+                            selectedContainerColor = Color.White,
+                            selectedLabelColor = Color.Black
+                        ),
+                        border = FilterChipDefaults.filterChipBorder(
+                            enabled = true,
+                            selected = selected,
+                            borderColor = Color.White.copy(alpha = 0.25f),
+                            selectedBorderColor = Color.White
+                        ),
+                        modifier = Modifier.testTag("reels_cat_${cat.name.lowercase()}")
+                    )
+                }
+            }
+        }
+    }
+
+    sharingReel?.let { reel ->
+        val chats = (chatsState as? UiState.Success)?.data
+            ?.filter { it.requestStatus != "pending" }
+            .orEmpty()
+        ShareReelToChatSheet(
+            currentUserId = currentUserId,
+            reel = reel,
+            chats = chats,
+            onDismiss = { sharingReel = null },
+            onSelectChat = { room ->
+                onShareToChat(room, reel)
+                sharingReel = null
+                onNotify("Reel shared to ${resolveChatTitle(room, currentUserId)}")
+            }
+        )
+    }
+}
+
+@Composable
+private fun ReelPageItem(
+    reel: YouTubeReelItem,
+    isActivePage: Boolean,
+    isMuted: Boolean,
+    isLiked: Boolean,
+    isSaved: Boolean,
+    onToggleMute: () -> Unit,
+    onToggleLike: () -> Unit,
+    onLikeIfNotLiked: () -> Unit,
+    onToggleSave: () -> Unit,
+    onShare: () -> Unit,
+    onOpenExternal: () -> Unit
+) {
+    var isPaused by remember(reel.videoId) { mutableStateOf(false) }
+    var isVideoReady by remember(reel.videoId) { mutableStateOf(false) }
+    var embedFailed by remember(reel.videoId) { mutableStateOf(false) }
+    var expandTitle by remember(reel.videoId) { mutableStateOf(false) }
+    var showPauseIndicator by remember { mutableStateOf(false) }
+    var heartBurstCounter by remember { mutableStateOf(0) }
+
+    val heartScale = remember { Animatable(0f) }
+    val heartAlpha = remember { Animatable(0f) }
+
+    LaunchedEffect(isActivePage) {
+        if (!isActivePage) {
+            isPaused = false
+            isVideoReady = false
+        }
+    }
+
+    LaunchedEffect(heartBurstCounter) {
+        if (heartBurstCounter > 0) {
+            heartScale.snapTo(0.4f)
+            heartAlpha.snapTo(1f)
+            heartScale.animateTo(
+                targetValue = 1.25f,
+                animationSpec = spring(
+                    dampingRatio = Spring.DampingRatioMediumBouncy,
+                    stiffness = Spring.StiffnessMedium
+                )
+            )
+            delay(320L)
+            heartAlpha.animateTo(0f)
+        }
+    }
+
+    LaunchedEffect(showPauseIndicator, isPaused) {
+        if (showPauseIndicator && !isPaused) {
+            delay(650L)
+            showPauseIndicator = false
+        }
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color(0xFF06080E))
+    ) {
+        // High-res thumbnail backdrop (prevents blank screen while WebView loads or when offscreen)
+        AsyncImage(
+            model = reel.thumbnailUrl,
+            contentDescription = reel.title,
+            contentScale = ContentScale.Crop,
+            modifier = Modifier.fillMaxSize()
+        )
+
+        // Active YouTube IFrame WebView
+        if (isActivePage && !embedFailed) {
+            YouTubeReelWebView(
+                videoId = reel.videoId,
+                isMuted = isMuted,
+                isPaused = isPaused,
+                onVideoPlaying = { isVideoReady = true },
+                onEmbedError = { embedFailed = true },
+                modifier = Modifier
+                    .fillMaxSize()
+                    .alpha(if (isVideoReady) 1f else 0.01f)
+            )
+        }
+
+        // Gesture layer (Single tap = pause/play, Double tap = heart burst like)
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .pointerInput(reel.videoId, embedFailed) {
+                    detectTapGestures(
+                        onTap = {
+                            if (!embedFailed) {
+                                isPaused = !isPaused
+                                showPauseIndicator = true
+                            }
+                        },
+                        onDoubleTap = {
+                            onLikeIfNotLiked()
+                            heartBurstCounter += 1
+                        }
+                    )
+                }
+        )
+
+        // Top & bottom gradient scrims for crisp contrast
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(220.dp)
+                .align(Alignment.BottomCenter)
+                .background(
+                    Brush.verticalGradient(
+                        colors = listOf(
+                            Color.Transparent,
+                            Color.Black.copy(alpha = 0.55f),
+                            Color.Black.copy(alpha = 0.88f)
+                        )
+                    )
+                )
+        )
+
+        // Center loading / pause / embed-fallback indicator
+        if (isActivePage && !isVideoReady && !embedFailed) {
+            CircularProgressIndicator(
+                color = Color.White.copy(alpha = 0.85f),
+                strokeWidth = 3.dp,
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .size(38.dp)
+            )
+        }
+
+        if (embedFailed) {
+            Surface(
+                onClick = onOpenExternal,
+                shape = RoundedCornerShape(24.dp),
+                color = Color.Black.copy(alpha = 0.78f),
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .padding(horizontal = 24.dp)
+            ) {
+                Column(
+                    modifier = Modifier.padding(horizontal = 22.dp, vertical = 18.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.SmartDisplay,
+                        contentDescription = null,
+                        tint = Color(0xFFFF3B6B),
+                        modifier = Modifier.size(40.dp)
+                    )
+                    Text(
+                        text = "Creator restricted in-app embed",
+                        style = MaterialTheme.typography.titleSmall,
+                        fontWeight = FontWeight.Bold,
+                        color = Color.White
+                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Text(
+                            text = "Watch on YouTube",
+                            style = MaterialTheme.typography.labelLarge,
+                            color = Color(0xFF38BDF8),
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Icon(
+                            imageVector = Icons.Filled.OpenInNew,
+                            contentDescription = null,
+                            tint = Color(0xFF38BDF8),
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
+                }
+            }
+        } else if (isPaused || showPauseIndicator) {
+            Surface(
+                shape = CircleShape,
+                color = Color.Black.copy(alpha = 0.58f),
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .size(68.dp)
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(
+                        imageVector = if (isPaused) Icons.Filled.PlayArrow else Icons.Filled.Pause,
+                        contentDescription = if (isPaused) "Paused" else "Playing",
+                        tint = Color.White,
+                        modifier = Modifier.size(36.dp)
+                    )
+                }
+            }
+        }
+
+        // Double-tap animated heart burst
+        if (heartAlpha.value > 0.01f) {
+            Icon(
+                imageVector = Icons.Filled.Favorite,
+                contentDescription = null,
+                tint = Color(0xFFFF3B6B),
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .size(104.dp)
+                    .scale(heartScale.value)
+                    .alpha(heartAlpha.value)
+            )
+        }
+
+        // Right-side Instagram-style vertical action rail
+        Column(
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .padding(end = 12.dp, bottom = 22.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(14.dp)
+        ) {
+            ReelActionButton(
+                icon = if (isLiked) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
+                label = reel.formattedLikes.ifBlank { if (isLiked) "Liked" else "Like" },
+                tint = if (isLiked) Color(0xFFFF3B6B) else Color.White,
+                onClick = onToggleLike,
+                testTag = "reel_like_${reel.videoId}"
+            )
+            ReelActionButton(
+                icon = Icons.AutoMirrored.Filled.Send,
+                label = "Share",
+                tint = Color.White,
+                onClick = onShare,
+                testTag = "reel_share_${reel.videoId}"
+            )
+            ReelActionButton(
+                icon = if (isSaved) Icons.Filled.Bookmark else Icons.Outlined.BookmarkBorder,
+                label = if (isSaved) "Saved" else "Save",
+                tint = if (isSaved) Color(0xFFFACC15) else Color.White,
+                onClick = onToggleSave,
+                testTag = "reel_save_${reel.videoId}"
+            )
+            ReelActionButton(
+                icon = if (isMuted) Icons.AutoMirrored.Filled.VolumeOff else Icons.AutoMirrored.Filled.VolumeUp,
+                label = if (isMuted) "Muted" else "Sound",
+                tint = Color.White,
+                onClick = onToggleMute,
+                testTag = "reel_mute_${reel.videoId}"
+            )
+            ReelActionButton(
+                icon = Icons.Filled.OpenInNew,
+                label = "YouTube",
+                tint = Color.White,
+                onClick = onOpenExternal,
+                testTag = "reel_external_${reel.videoId}"
+            )
+        }
+
+        // Bottom-left creator + title overlay
+        Column(
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .fillMaxWidth(0.78f)
+                .padding(start = 16.dp, bottom = 22.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(34.dp)
+                        .clip(CircleShape)
+                        .background(
+                            Brush.linearGradient(
+                                listOf(Color(0xFFFF3B6B), Color(0xFFFF8A00))
+                            )
+                        )
+                        .border(1.5.dp, Color.White.copy(alpha = 0.8f), CircleShape),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = reel.channelTitle.trim().take(1).uppercase().ifBlank { "Y" },
+                        color = Color.White,
+                        fontWeight = FontWeight.Bold,
+                        style = MaterialTheme.typography.labelLarge
+                    )
+                }
+                Text(
+                    text = "@${reel.channelTitle}",
+                    style = MaterialTheme.typography.titleSmall,
+                    fontWeight = FontWeight.Bold,
+                    color = Color.White,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            Text(
+                text = reel.title,
+                style = MaterialTheme.typography.bodyMedium,
+                color = Color.White.copy(alpha = 0.95f),
+                maxLines = if (expandTitle) 5 else 2,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.clickable { expandTitle = !expandTitle }
+            )
+
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = Color.White.copy(alpha = 0.16f)
+                ) {
+                    Text(
+                        text = buildString {
+                            append("YouTube Shorts")
+                            if (reel.formattedViews.isNotBlank()) {
+                                append(" · ")
+                                append(reel.formattedViews)
+                                append(" views")
+                            }
+                            if (reel.durationSeconds > 0) {
+                                append(" · ")
+                                append(reel.formattedDuration)
+                            }
+                        },
+                        style = MaterialTheme.typography.labelSmall,
+                        color = Color.White.copy(alpha = 0.9f),
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ReelActionButton(
+    icon: ImageVector,
+    label: String,
+    tint: Color,
+    onClick: () -> Unit,
+    testTag: String
+) {
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(2.dp)
+    ) {
+        IconButton(
+            onClick = onClick,
+            modifier = Modifier
+                .size(48.dp)
+                .clip(CircleShape)
+                .background(Color.Black.copy(alpha = 0.36f))
+                .testTag(testTag)
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = label,
+                tint = tint,
+                modifier = Modifier.size(26.dp)
+            )
+        }
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelSmall,
+            color = Color.White,
+            fontWeight = FontWeight.Medium
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ShareReelToChatSheet(
+    currentUserId: String,
+    reel: YouTubeReelItem,
+    chats: List<ChatRoom>,
+    onDismiss: () -> Unit,
+    onSelectChat: (ChatRoom) -> Unit
+) {
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp, vertical = 12.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Text(
+                text = "Send Reel to Chat",
+                style = MaterialTheme.typography.titleLarge,
+                fontWeight = FontWeight.Bold
+            )
+            Surface(
+                shape = RoundedCornerShape(14.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    modifier = Modifier.padding(10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    AsyncImage(
+                        model = reel.thumbnailUrl,
+                        contentDescription = reel.title,
+                        contentScale = ContentScale.Crop,
+                        modifier = Modifier
+                            .size(48.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = reel.title,
+                            style = MaterialTheme.typography.labelLarge,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = reel.channelTitle,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+
+            if (chats.isEmpty()) {
+                Text(
+                    text = "No active chats yet. Start a conversation first!",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(vertical = 18.dp)
+                )
+            } else {
+                LazyColumn(
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.height(280.dp)
+                ) {
+                    items(chats, key = { it.id }) { room ->
+                        val title = resolveChatTitle(room, currentUserId)
+                        Surface(
+                            onClick = { onSelectChat(room) },
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = title,
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.SemiBold,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = if (room.roomType == "group") "Group" else "Direct chat",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.Send,
+                                    contentDescription = "Send to $title",
+                                    tint = MaterialTheme.colorScheme.primary
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            Spacer(modifier = Modifier.height(8.dp))
+        }
+    }
+}
+
+@Composable
+fun YouTubeReelPlayerDialog(
+    videoId: String,
+    title: String = "Shared Reel",
+    onDismiss: () -> Unit
+) {
+    val context = LocalContext.current
+    var isMuted by remember(videoId) { mutableStateOf(false) }
+    var isPaused by remember(videoId) { mutableStateOf(false) }
+    var isReady by remember(videoId) { mutableStateOf(false) }
+    var embedFailed by remember(videoId) { mutableStateOf(false) }
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color.Black)
+        ) {
+            AsyncImage(
+                model = "https://i.ytimg.com/vi/$videoId/hqdefault.jpg",
+                contentDescription = title,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
+
+            if (!embedFailed) {
+                YouTubeReelWebView(
+                    videoId = videoId,
+                    isMuted = isMuted,
+                    isPaused = isPaused,
+                    onVideoPlaying = { isReady = true },
+                    onEmbedError = { embedFailed = true },
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .alpha(if (isReady) 1f else 0.01f)
+                )
+            }
+
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .pointerInput(videoId, embedFailed) {
+                        detectTapGestures(
+                            onTap = { if (!embedFailed) isPaused = !isPaused }
+                        )
+                    }
+            )
+
+            if (!isReady && !embedFailed) {
+                CircularProgressIndicator(
+                    color = Color.White,
+                    modifier = Modifier.align(Alignment.Center)
+                )
+            }
+
+            if (embedFailed) {
+                Button(
+                    onClick = {
+                        runCatching {
+                            context.startActivity(
+                                Intent(Intent.ACTION_VIEW, Uri.parse("https://www.youtube.com/shorts/$videoId"))
+                            )
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = Color(0xFFFF3B6B),
+                        contentColor = Color.White
+                    ),
+                    modifier = Modifier.align(Alignment.Center)
+                ) {
+                    Icon(Icons.Filled.OpenInNew, contentDescription = null)
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text("Watch on YouTube")
+                }
+            } else if (isPaused) {
+                Surface(
+                    shape = CircleShape,
+                    color = Color.Black.copy(alpha = 0.6f),
+                    modifier = Modifier
+                        .align(Alignment.Center)
+                        .size(64.dp)
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(
+                            imageVector = Icons.Filled.PlayArrow,
+                            contentDescription = "Resume",
+                            tint = Color.White,
+                            modifier = Modifier.size(34.dp)
+                        )
+                    }
+                }
+            }
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .align(Alignment.TopCenter)
+                    .statusBarsPadding()
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleSmall,
+                    color = Color.White,
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                Row {
+                    IconButton(onClick = { isMuted = !isMuted }) {
+                        Icon(
+                            imageVector = if (isMuted) Icons.AutoMirrored.Filled.VolumeOff else Icons.AutoMirrored.Filled.VolumeUp,
+                            contentDescription = if (isMuted) "Unmute" else "Mute",
+                            tint = Color.White
+                        )
+                    }
+                    IconButton(
+                        onClick = {
+                            runCatching {
+                                context.startActivity(
+                                    Intent(Intent.ACTION_VIEW, Uri.parse("https://www.youtube.com/shorts/$videoId"))
+                                )
+                            }
+                        }
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.OpenInNew,
+                            contentDescription = "Open in YouTube",
+                            tint = Color.White
+                        )
+                    }
+                    IconButton(onClick = onDismiss) {
+                        Icon(
+                            imageVector = Icons.Filled.Close,
+                            contentDescription = "Close",
+                            tint = Color.White
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@SuppressLint("SetJavaScriptEnabled")
+@Composable
+private fun YouTubeReelWebView(
+    videoId: String,
+    isMuted: Boolean,
+    isPaused: Boolean,
+    onVideoPlaying: () -> Unit,
+    onEmbedError: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
+    var webViewRef by remember(videoId) { mutableStateOf<WebView?>(null) }
+    var hostPaused by remember(videoId) { mutableStateOf(false) }
+
+    DisposableEffect(lifecycleOwner, videoId) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_PAUSE, Lifecycle.Event.ON_STOP -> {
+                    hostPaused = true
+                    webViewRef?.evaluateJavascript("if(window.chatoSetPaused){chatoSetPaused(true);}", null)
+                    webViewRef?.onPause()
+                }
+                Lifecycle.Event.ON_RESUME -> {
+                    hostPaused = false
+                    webViewRef?.onResume()
+                    if (!isPaused) {
+                        webViewRef?.evaluateJavascript("if(window.chatoSetPaused){chatoSetPaused(false);}", null)
+                    }
+                }
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+        }
+    }
+
+    LaunchedEffect(isMuted, videoId) {
+        webViewRef?.evaluateJavascript("if(window.chatoSetMuted){chatoSetMuted(${if (isMuted) "true" else "false"});}", null)
+    }
+
+    LaunchedEffect(isPaused, hostPaused, videoId) {
+        val shouldPause = isPaused || hostPaused
+        webViewRef?.evaluateJavascript("if(window.chatoSetPaused){chatoSetPaused(${if (shouldPause) "true" else "false"});}", null)
+    }
+
+    DisposableEffect(videoId) {
+        onDispose {
+            webViewRef?.let { wv ->
+                wv.loadUrl("about:blank")
+                wv.stopLoading()
+                wv.destroy()
+            }
+            webViewRef = null
+        }
+    }
+
+    val htmlPayload = remember(videoId) {
+        val safeId = videoId.replace(Regex("[^A-Za-z0-9_-]"), "")
+        val initialMute = if (isMuted) 1 else 0
+        """
+        <!DOCTYPE html>
+        <html>
+        <head>
+          <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+          <style>
+            * { margin: 0; padding: 0; box-sizing: border-box; }
+            html, body { width: 100%; height: 100%; background: #000; overflow: hidden; }
+            #player { position: fixed; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+          </style>
+        </head>
+        <body>
+          <div id="player"></div>
+          <script src="https://www.youtube.com/iframe_api"></script>
+          <script>
+            var player = null;
+            var desiredMuted = ${if (isMuted) "true" else "false"};
+            var desiredPaused = false;
+            function onYouTubeIframeAPIReady() {
+              player = new YT.Player('player', {
+                videoId: '$safeId',
+                width: '100%',
+                height: '100%',
+                playerVars: {
+                  autoplay: 1,
+                  playsinline: 1,
+                  controls: 0,
+                  rel: 0,
+                  modestbranding: 1,
+                  loop: 1,
+                  playlist: '$safeId',
+                  mute: $initialMute,
+                  fs: 0,
+                  iv_load_policy: 3,
+                  enablejsapi: 1,
+                  origin: 'https://www.youtube.com'
+                },
+                events: {
+                  onReady: function(e) {
+                    if (desiredMuted) e.target.mute(); else e.target.unMute();
+                    if (!desiredPaused) e.target.playVideo();
+                  },
+                  onStateChange: function(e) {
+                    if (e.data === 1 && window.ChatoBridge) {
+                      window.ChatoBridge.onPlaying();
+                    } else if (e.data === 0 && !desiredPaused) {
+                      e.target.seekTo(0);
+                      e.target.playVideo();
+                    }
+                  },
+                  onError: function(e) {
+                    if (window.ChatoBridge) {
+                      window.ChatoBridge.onEmbedError(e.data || -1);
+                    }
+                  }
+                }
+              });
+            }
+            window.chatoSetMuted = function(m) {
+              desiredMuted = !!m;
+              if (player && typeof player.mute === 'function') {
+                if (desiredMuted) player.mute(); else player.unMute();
+              }
+            };
+            window.chatoSetPaused = function(p) {
+              desiredPaused = !!p;
+              if (player && typeof player.pauseVideo === 'function') {
+                if (desiredPaused) player.pauseVideo(); else player.playVideo();
+              }
+            };
+          </script>
+        </body>
+        </html>
+        """.trimIndent()
+    }
+
+    AndroidView(
+        factory = {
+            WebView(context).apply {
+                setBackgroundColor(android.graphics.Color.BLACK)
+                settings.apply {
+                    javaScriptEnabled = true
+                    domStorageEnabled = true
+                    mediaPlaybackRequiresUserGesture = false
+                    useWideViewPort = true
+                    loadWithOverviewMode = true
+                    mixedContentMode = WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE
+                }
+                webChromeClient = WebChromeClient()
+                webViewClient = object : WebViewClient() {
+                    override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest?): Boolean {
+                        return true
+                    }
+                }
+                addJavascriptInterface(
+                    object {
+                        @JavascriptInterface
+                        fun onPlaying() {
+                            post { onVideoPlaying() }
+                        }
+
+                        @JavascriptInterface
+                        fun onEmbedError(code: Int) {
+                            post { onEmbedError() }
+                        }
+                    },
+                    "ChatoBridge"
+                )
+                loadDataWithBaseURL("https://www.youtube.com", htmlPayload, "text/html", "utf-8", null)
+                webViewRef = this
+            }
+        },
+        modifier = modifier
+    )
+}

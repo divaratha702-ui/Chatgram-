@@ -26,10 +26,12 @@ import androidx.compose.material.icons.filled.AdminPanelSettings
 import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.ChatBubble
 import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.SmartDisplay
 import androidx.compose.material.icons.outlined.AdminPanelSettings
 import androidx.compose.material.icons.outlined.Call
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.PersonOutline
+import androidx.compose.material.icons.outlined.SmartDisplay
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -98,6 +100,7 @@ import com.example.ui.GroupMembersSheet
 import com.example.ui.NewChatBottomSheet
 import com.example.ui.PendingLoginCredentials
 import com.example.ui.ProfileScreen
+import com.example.ui.ReelsScreen
 import com.example.ui.WallpaperPickerSheet
 import com.example.ui.resolveChatTitle
 import com.example.ui.theme.ChatgramTheme
@@ -108,6 +111,7 @@ import com.google.firebase.firestore.FirebaseFirestore
 import kotlinx.coroutines.launch
 
 const val ROUTE_CHATS = "chats"
+const val ROUTE_REELS = "reels"
 const val ROUTE_CALLS = "calls"
 const val ROUTE_ADMIN = "admin"
 const val ROUTE_PROFILE = "profile"
@@ -380,9 +384,9 @@ private fun ChatgramApprovedContent(
 
     val isAdmin = account.role == "admin"
     val topLevelRoutes = if (isAdmin) {
-        setOf(ROUTE_CHATS, ROUTE_CALLS, ROUTE_ADMIN, ROUTE_PROFILE)
+        setOf(ROUTE_CHATS, ROUTE_REELS, ROUTE_CALLS, ROUTE_ADMIN, ROUTE_PROFILE)
     } else {
-        setOf(ROUTE_CHATS, ROUTE_CALLS, ROUTE_PROFILE)
+        setOf(ROUTE_CHATS, ROUTE_REELS, ROUTE_CALLS, ROUTE_PROFILE)
     }
 
     val navBackStackEntry by navController.currentBackStackEntryAsState()
@@ -481,6 +485,18 @@ private fun ChatgramApprovedContent(
                                 label = { Text(stringResource(R.string.tab_chats)) }
                             )
                             NavigationBarItem(
+                                selected = currentRoute == ROUTE_REELS,
+                                onClick = { navigateTopLevel(ROUTE_REELS) },
+                                colors = navItemColors,
+                                icon = {
+                                    Icon(
+                                        imageVector = if (currentRoute == ROUTE_REELS) Icons.Filled.SmartDisplay else Icons.Outlined.SmartDisplay,
+                                        contentDescription = stringResource(R.string.tab_reels)
+                                    )
+                                },
+                                label = { Text(stringResource(R.string.tab_reels)) }
+                            )
+                            NavigationBarItem(
                                 selected = currentRoute == ROUTE_CALLS,
                                 onClick = { navigateTopLevel(ROUTE_CALLS) },
                                 colors = navItemColors,
@@ -559,6 +575,18 @@ private fun ChatgramApprovedContent(
                                 )
                             },
                             label = { Text(stringResource(R.string.tab_chats)) }
+                        )
+                        NavigationRailItem(
+                            selected = currentRoute == ROUTE_REELS,
+                            onClick = { navigateTopLevel(ROUTE_REELS) },
+                            colors = railItemColors,
+                            icon = {
+                                Icon(
+                                    imageVector = if (currentRoute == ROUTE_REELS) Icons.Filled.SmartDisplay else Icons.Outlined.SmartDisplay,
+                                    contentDescription = stringResource(R.string.tab_reels)
+                                )
+                            },
+                            label = { Text(stringResource(R.string.tab_reels)) }
                         )
                         NavigationRailItem(
                             selected = currentRoute == ROUTE_CALLS,
@@ -654,6 +682,36 @@ private fun ChatgramApprovedContent(
                             onDeleteChat = { room -> viewModel.deleteSingleChat(room) {} },
                             onDeleteAllChats = viewModel::deleteAllChats,
                             onLockNow = viewModel::lockAppNow
+                        )
+                    }
+
+                    composable(ROUTE_REELS) {
+                        val reelsState by viewModel.reelsState.collectAsStateWithLifecycle()
+                        val selectedCategory by viewModel.selectedReelCategory.collectAsStateWithLifecycle()
+                        val reelSearchQuery by viewModel.reelSearchQuery.collectAsStateWithLifecycle()
+                        val isLoadingMore by viewModel.isLoadingMoreReels.collectAsStateWithLifecycle()
+                        val likedReelIds by viewModel.likedReelIds.collectAsStateWithLifecycle()
+                        val savedReels by viewModel.savedReels.collectAsStateWithLifecycle()
+                        val savedIds = remember(savedReels) { savedReels.map { it.videoId }.toSet() }
+
+                        ReelsScreen(
+                            currentUserId = currentUserId,
+                            reelsState = reelsState,
+                            selectedCategory = selectedCategory,
+                            searchQuery = reelSearchQuery,
+                            isLoadingMore = isLoadingMore,
+                            likedReelIds = likedReelIds,
+                            savedReelIds = savedIds,
+                            chatsState = chatsState,
+                            onLoadIfNeeded = { viewModel.loadReelsIfNeeded(context) },
+                            onSelectCategory = { cat -> viewModel.selectReelCategory(context, cat) },
+                            onSearch = viewModel::searchReels,
+                            onRefresh = viewModel::refreshReels,
+                            onLoadMore = viewModel::loadMoreReels,
+                            onToggleLike = { vid -> viewModel.toggleReelLike(context, vid) },
+                            onToggleSave = { reel -> viewModel.toggleReelSave(context, reel) },
+                            onShareToChat = viewModel::shareReelToChat,
+                            onNotify = { msg -> scope.launch { snackbarHostState.showSnackbar(msg) } }
                         )
                     }
 

@@ -20,6 +20,9 @@ import com.example.data.PublicProfile
 import com.example.data.UiState
 import com.example.data.UserAccount
 import com.example.media.ChatgramMediaHelper
+import com.example.media.ReelCategory
+import com.example.media.YouTubeReelItem
+import com.example.media.YouTubeReelsRepository
 import com.google.firebase.Timestamp
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
@@ -79,6 +82,28 @@ class ChatgramViewModel(
 
     private val _requesterProfiles = MutableStateFlow<Map<String, PublicProfile>>(emptyMap())
     val requesterProfiles: StateFlow<Map<String, PublicProfile>> = _requesterProfiles.asStateFlow()
+
+    private val _reelsState = MutableStateFlow<UiState<List<YouTubeReelItem>>>(UiState.Loading)
+    val reelsState: StateFlow<UiState<List<YouTubeReelItem>>> = _reelsState.asStateFlow()
+
+    private val _selectedReelCategory = MutableStateFlow(ReelCategory.TRENDING)
+    val selectedReelCategory: StateFlow<ReelCategory> = _selectedReelCategory.asStateFlow()
+
+    private val _reelSearchQuery = MutableStateFlow("")
+    val reelSearchQuery: StateFlow<String> = _reelSearchQuery.asStateFlow()
+
+    private val _isLoadingMoreReels = MutableStateFlow(false)
+    val isLoadingMoreReels: StateFlow<Boolean> = _isLoadingMoreReels.asStateFlow()
+
+    private val _likedReelIds = MutableStateFlow<Set<String>>(emptySet())
+    val likedReelIds: StateFlow<Set<String>> = _likedReelIds.asStateFlow()
+
+    private val _savedReels = MutableStateFlow<List<YouTubeReelItem>>(emptyList())
+    val savedReels: StateFlow<List<YouTubeReelItem>> = _savedReels.asStateFlow()
+
+    private var nextReelsPageToken: String? = null
+    private var lastReelsQueryUsed: String? = null
+    private var reelsPrefsHydrated = false
 
     val userAccount: StateFlow<UserAccount?> = repository.observeUserAccount(currentUserId)
         .catch { error ->
@@ -1188,6 +1213,138 @@ class ChatgramViewModel(
                 .onFailure { _events.tryEmit(it.localizedMessage ?: "Could not clear call history") }
             _isBusy.value = false
         }
+    }
+
+    fun hydrateReelsPrefs(context: Context) {
+        if (reelsPrefsHydrated) return
+        reelsPrefsHydrated = true
+        _likedReelIds.value = YouTubeReelsRepository.loadLikedIds(context)
+        _savedReels.value = YouTubeReelsRepository.loadSavedReels(context)
+    }
+
+    fun loadReelsIfNeeded(context: Context) {
+        hydrateReelsPrefs(context)
+        if (_selectedReelCategory.value == ReelCategory.SAVED) {
+            _reelsState.value = UiState.Success(_savedReels.value)
+            return
+        }
+        val current = _reelsState.value
+        if (current is UiState.Success && current.data.isNotEmpty()) return
+        val activeQuery = _reelSearchQuery.value.ifBlank { _selectedReelCategory.value.query }
+        fetchReelsPage(query = activeQuery, reset = true)
+    }
+
+    fun selectReelCategory(context: Context, category: ReelCategory) {
+        hydrateReelsPrefs(context)
+        _selectedReelCategory.value = category
+        _reelSearchQuery.value = ""
+        if (category == ReelCategory.SAVED) {
+            nextReelsPageToken = null
+            lastReelsQueryUsed = null
+            _reelsState.value = UiState.Success(_savedReels.value)
+            return
+        }
+        fetchReelsPage(query = category.query, reset = true)
+    }
+
+    fun searchReels(query: String) {
+        val trimmed = query.trim()
+        _reelSearchQuery.value = trimmed
+        if (trimmed.isBlank()) {
+            val cat = _selectedReelCategory.value
+            if (cat == ReelCategory.SAVED) {
+                _reelsState.value = UiState.Success(_savedReels.value)
+            } else {
+                fetchReelsPage(query = cat.query, reset = true)
+            }
+            return
+        }
+        if (_selectedReelCategory.value == ReelCategory.SAVED) {
+            _selectedReelCategory.value = ReelCategory.TRENDING
+        }
+        fetchReelsPage(query = trimmed, reset = true)
+    }
+
+    fun refreshReels() {
+        val cat = _selectedReelCategory.value
+        if (cat == ReelCategory.SAVED) {
+            _reelsState.value = UiState.Success(_savedReels.value)
+            return
+        }
+        val activeQuery = _reelSearchQuery.value.ifBlank { cat.query }
+        fetchReelsPage(query = activeQuery, reset = true)
+    }
+
+    fun loadMoreReels() {
+        if (_selectedReelCategory.value == ReelCategory.SAVED) return
+        val token = nextReelsPageToken ?: return
+        if (_isLoadingMoreReels.value) return
+        val activeQuery = lastReelsQueryUsed ?: _reelSearchQuery.value.ifBlank { _selectedReelCategory.value.query }
+        fetchReelsPage(query = activeQuery, reset = false, pageToken = token)
+    }
+
+    private fun fetchReelsPage(query: String, reset: Boolean, pageToken: String? = null) {
+        viewModelScope.launch {
+            if (reset) {
+                _reelsState.value = UiState.Loading
+                nextReelsPageToken = null
+            } else {
+                _isLoadingMoreReels.value = true
+            }
+            lastReelsQueryUsed = query
+            YouTubeReelsRepository.fetchShorts(query = query, pageToken = pageToken)
+                .onSuccess { page ->
+                    nextReelsPageToken = page.nextPageToken
+                    val existing = if (reset) emptyList() else (_reelsState.value as? UiState.Success)?.data.orEmpty()
+                    val merged = (existing + page.items).distinctBy { it.videoId }
+                    _reelsState.value = UiState.Success(merged)
+                }
+                .onFailure { err ->
+                    if (reset) {
+                        _reelsState.value = UiState.Error(err.localizedMessage ?: "Failed to load Reels")
+                    } else {
+                        _events.tryEmit(err.localizedMessage ?: "Could not load more Reels")
+                    }
+                }
+            _isLoadingMoreReels.value = false
+        }
+    }
+
+    fun toggleReelLike(context: Context, videoId: String) {
+        val current = _likedReelIds.value
+        val updated = if (videoId in current) current - videoId else current + videoId
+        _likedReelIds.value = updated
+        YouTubeReelsRepository.persistLikedIds(context, updated)
+    }
+
+    fun toggleReelSave(context: Context, reel: YouTubeReelItem) {
+        val current = _savedReels.value
+        val alreadySaved = current.any { it.videoId == reel.videoId }
+        val updated = if (alreadySaved) {
+            current.filterNot { it.videoId == reel.videoId }
+        } else {
+            listOf(reel) + current
+        }
+        _savedReels.value = updated
+        YouTubeReelsRepository.persistSavedReels(context, updated)
+        if (_selectedReelCategory.value == ReelCategory.SAVED) {
+            _reelsState.value = UiState.Success(updated)
+        }
+        _events.tryEmit(if (alreadySaved) "Removed from Saved Reels" else "Reel saved")
+    }
+
+    fun shareReelToChat(room: ChatRoom, reel: YouTubeReelItem) {
+        val shareText = buildString {
+            append("🎬 ")
+            append(reel.title)
+            if (reel.channelTitle.isNotBlank()) {
+                append("\n👤 ")
+                append(reel.channelTitle)
+            }
+            append("\n")
+            append(reel.shortsUrl)
+        }
+        sendMessage(room = room, text = shareText)
     }
 
     private fun unwrapFirestoreOrRethrow(error: Throwable, tagContext: String): Throwable {
