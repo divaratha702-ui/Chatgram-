@@ -293,7 +293,9 @@ class ChatgramViewModel(
             ActiveChatWallpaperState(
                 preset = ChatWallpaper.fromId(pref?.wallpaperId),
                 customImageBase64 = pref?.customWallpaperBase64.orEmpty(),
-                dimPercent = (pref?.wallpaperDimAlpha ?: 35L).coerceIn(0L, 85L)
+                dimPercent = (pref?.wallpaperDimAlpha
+                    ?: if (pref?.customWallpaperBase64.isNullOrBlank()) 0L else 25L
+                    ).coerceIn(0L, 85L)
             )
         }
         .catch { error ->
@@ -704,9 +706,9 @@ class ChatgramViewModel(
         }
     }
 
-    fun setWallpaper(chatId: String, wallpaper: ChatWallpaper) {
+    fun setWallpaper(chatId: String, wallpaper: ChatWallpaper, dimPercent: Long = 0L) {
         viewModelScope.launch {
-            repository.setChatWallpaper(chatId, wallpaper.id)
+            repository.setChatWallpaper(chatId, wallpaper.id, dimPercent.coerceIn(0L, 85L))
                 .onSuccess { _events.tryEmit("Wallpaper set to ${wallpaper.label}") }
                 .onFailure { _events.tryEmit(it.localizedMessage ?: "Could not change wallpaper") }
         }

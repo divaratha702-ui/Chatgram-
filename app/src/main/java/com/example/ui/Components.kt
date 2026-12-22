@@ -1,6 +1,9 @@
 package com.example.ui
 
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.net.Uri
+import android.util.Base64
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -9,6 +12,8 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -24,7 +29,9 @@ import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
@@ -32,11 +39,15 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AddPhotoAlternate
 import androidx.compose.material.icons.filled.AlternateEmail
 import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.filled.Brightness6
+import androidx.compose.material.icons.filled.BrightnessMedium
 import androidx.compose.material.icons.filled.Campaign
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Favorite
@@ -46,12 +57,16 @@ import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.PersonAdd
 import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.Poll
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Timer
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.outlined.FavoriteBorder
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
@@ -65,13 +80,16 @@ import androidx.compose.material3.SegmentedButton
 import androidx.compose.material3.SegmentedButtonDefaults
 import androidx.compose.material3.SingleChoiceSegmentedButtonRow
 import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -81,18 +99,28 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.ColorMatrix
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import com.example.data.ActiveChatWallpaperState
 import com.example.data.BroadcastAnnouncement
 import com.example.data.ChatMessage
@@ -110,6 +138,7 @@ import kotlinx.coroutines.withContext
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlin.math.roundToInt
 
 data class PresenceDisplay(
     val label: String,
@@ -309,8 +338,8 @@ fun ChatWallpaperBackdrop(wallpaperState: ActiveChatWallpaperState) {
             null
         }
     }
+    val dimAlpha = (wallpaperState.dimPercent.toFloat() / 100f).coerceIn(0f, 0.85f)
     if (customBitmap != null) {
-        val dimAlpha = (wallpaperState.dimPercent.toFloat() / 100f).coerceIn(0f, 0.85f)
         Box(modifier = Modifier.fillMaxSize()) {
             Image(
                 bitmap = customBitmap,
@@ -318,11 +347,13 @@ fun ChatWallpaperBackdrop(wallpaperState: ActiveChatWallpaperState) {
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.fillMaxSize()
             )
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .background(Color.Black.copy(alpha = dimAlpha))
-            )
+            if (dimAlpha > 0f) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Color.Black.copy(alpha = dimAlpha))
+                )
+            }
         }
     } else {
         val (c1, c2) = wallpaperColors(wallpaperState.preset)
@@ -348,8 +379,20 @@ fun ChatWallpaperBackdrop(wallpaperState: ActiveChatWallpaperState) {
                     y += step
                 }
             }
+            if (dimAlpha > 0f) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(Color.Black.copy(alpha = dimAlpha))
+                )
+            }
         }
     }
+}
+
+private sealed interface WallpaperPreviewTarget {
+    data class Photo(val bitmap: Bitmap, val initialDim: Long) : WallpaperPreviewTarget
+    data class Preset(val preset: ChatWallpaper, val initialDim: Long) : WallpaperPreviewTarget
 }
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
@@ -357,7 +400,7 @@ fun ChatWallpaperBackdrop(wallpaperState: ActiveChatWallpaperState) {
 fun WallpaperPickerSheet(
     currentState: ActiveChatWallpaperState,
     onDismiss: () -> Unit,
-    onSelectWallpaper: (ChatWallpaper) -> Unit,
+    onSelectWallpaper: (ChatWallpaper, Long) -> Unit,
     onSetCustomPhoto: (String, Long) -> Unit,
     onUpdateDimPercent: (Long) -> Unit,
     onNotify: (String) -> Unit
@@ -365,10 +408,14 @@ fun WallpaperPickerSheet(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    var dimSliderValue by remember(currentState.dimPercent) {
-        mutableStateOf(currentState.dimPercent.toFloat().coerceIn(0f, 85f))
+    var dimSliderValue by remember {
+        mutableFloatStateOf(currentState.dimPercent.toFloat().coerceIn(0f, 85f))
+    }
+    LaunchedEffect(currentState.customImageBase64, currentState.preset) {
+        dimSliderValue = currentState.dimPercent.toFloat().coerceIn(0f, 85f)
     }
     var isProcessingPhoto by remember { mutableStateOf(false) }
+    var previewTarget by remember { mutableStateOf<WallpaperPreviewTarget?>(null) }
 
     val customWallpaperPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickVisualMedia()
@@ -377,16 +424,16 @@ fun WallpaperPickerSheet(
             isProcessingPhoto = true
             scope.launch {
                 val res = withContext(Dispatchers.IO) {
-                    ChatgramMediaHelper.compressImageUriToBase64(
-                        context = context,
-                        uri = uri,
-                        maxDimension = 900,
-                        maxBase64Length = 380_000
-                    )
+                    ChatgramMediaHelper.decodeUriToOrientedBitmap(context, uri, maxDimension = 1600)
                 }
                 isProcessingPhoto = false
-                res.onSuccess { b64 ->
-                    onSetCustomPhoto(b64, dimSliderValue.toLong().coerceIn(0L, 85L))
+                res.onSuccess { bmp ->
+                    val defaultDim = if (currentState.customImageBase64.isNotBlank()) {
+                        dimSliderValue.toLong().coerceIn(0L, 85L)
+                    } else {
+                        20L
+                    }
+                    previewTarget = WallpaperPreviewTarget.Photo(bmp, defaultDim)
                 }.onFailure {
                     onNotify(it.localizedMessage ?: "Could not load wallpaper photo")
                 }
@@ -405,7 +452,7 @@ fun WallpaperPickerSheet(
         ) {
             Text("Chat Wallpaper", style = MaterialTheme.typography.headlineSmall)
             Text(
-                text = "Customize a photo or gradient backdrop just for this chat",
+                text = "Preview framing, brightness & dimming before setting for this chat",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -417,41 +464,38 @@ fun WallpaperPickerSheet(
             ) {
                 Column(
                     modifier = Modifier.padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
                         modifier = Modifier.fillMaxWidth()
                     ) {
+                        Box(
+                            modifier = Modifier
+                                .size(54.dp)
+                                .clip(RoundedCornerShape(12.dp))
+                                .border(1.5.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(12.dp))
+                                .clipToBounds()
+                        ) {
+                            ChatWallpaperBackdrop(
+                                wallpaperState = currentState.copy(
+                                    dimPercent = dimSliderValue.toLong().coerceIn(0L, 85L)
+                                )
+                            )
+                        }
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "Custom Gallery Photo",
+                                text = if (currentState.customImageBase64.isNotBlank()) "Custom Photo Wallpaper"
+                                else "Preset · ${currentState.preset.label}",
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.Bold
                             )
                             Text(
-                                text = if (currentState.customImageBase64.isNotBlank()) "Custom photo active for this chat"
-                                else "Pick any image from your phone gallery",
+                                text = "Choose a gallery photo to crop, adjust brightness & preview",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
-                        }
-                        if (currentState.customImageBase64.isNotBlank()) {
-                            val thumb = remember(currentState.customImageBase64) {
-                                ChatgramMediaHelper.decodeBase64ToImageBitmap(currentState.customImageBase64)
-                            }
-                            if (thumb != null) {
-                                Image(
-                                    bitmap = thumb,
-                                    contentDescription = "Current custom wallpaper",
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier
-                                        .size(46.dp)
-                                        .clip(RoundedCornerShape(10.dp))
-                                        .border(1.5.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(10.dp))
-                                )
-                            }
                         }
                     }
 
@@ -473,52 +517,76 @@ fun WallpaperPickerSheet(
                         ) {
                             Icon(Icons.Filled.PhotoLibrary, contentDescription = null, modifier = Modifier.size(18.dp))
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text(if (isProcessingPhoto) "Loading…" else "Choose Photo")
+                            Text(if (isProcessingPhoto) "Loading…" else "My Photos")
                         }
                         if (currentState.customImageBase64.isNotBlank()) {
                             OutlinedButton(
-                                onClick = { onSetCustomPhoto("", dimSliderValue.toLong()) },
+                                onClick = {
+                                    val bytes = runCatching {
+                                        Base64.decode(currentState.customImageBase64, Base64.DEFAULT)
+                                    }.getOrNull()
+                                    val bmp = bytes?.let { BitmapFactory.decodeByteArray(it, 0, it.size) }
+                                    if (bmp != null) {
+                                        previewTarget = WallpaperPreviewTarget.Photo(
+                                            bmp,
+                                            dimSliderValue.toLong().coerceIn(0L, 85L)
+                                        )
+                                    } else {
+                                        onNotify("Pick a new photo to re-adjust")
+                                    }
+                                },
+                                modifier = Modifier
+                                    .height(48.dp)
+                                    .testTag("adjust_custom_wallpaper_button")
+                            ) {
+                                Icon(Icons.Filled.Tune, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text("Adjust")
+                            }
+                            OutlinedButton(
+                                onClick = {
+                                    dimSliderValue = 0f
+                                    onSetCustomPhoto("", 0L)
+                                },
                                 modifier = Modifier
                                     .height(48.dp)
                                     .testTag("remove_custom_wallpaper_button")
                             ) {
-                                Text("Remove")
+                                Text("Reset")
                             }
                         }
                     }
 
-                    if (currentState.customImageBase64.isNotBlank()) {
-                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Text(
-                                    text = "Photo Dimming (Readability)",
-                                    style = MaterialTheme.typography.labelMedium
-                                )
-                                Text(
-                                    text = "${dimSliderValue.toInt()}%",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.primary,
-                                    fontWeight = FontWeight.Bold
-                                )
-                            }
-                            Slider(
-                                value = dimSliderValue,
-                                onValueChange = { dimSliderValue = it },
-                                onValueChangeFinished = {
-                                    onUpdateDimPercent(dimSliderValue.toLong().coerceIn(0L, 85L))
-                                },
-                                valueRange = 0f..85f
+                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = "Wallpaper Dimming",
+                                style = MaterialTheme.typography.labelMedium
+                            )
+                            Text(
+                                text = "${dimSliderValue.toInt()}%",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = MaterialTheme.colorScheme.primary,
+                                fontWeight = FontWeight.Bold
                             )
                         }
+                        Slider(
+                            value = dimSliderValue,
+                            onValueChange = { dimSliderValue = it },
+                            onValueChangeFinished = {
+                                onUpdateDimPercent(dimSliderValue.toLong().coerceIn(0L, 85L))
+                            },
+                            valueRange = 0f..85f
+                        )
                     }
                 }
             }
 
             Text(
-                text = "Preset Themes",
+                text = "Preset Themes (Tap to Preview)",
                 style = MaterialTheme.typography.labelLarge,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
@@ -536,7 +604,10 @@ fun WallpaperPickerSheet(
                         modifier = Modifier
                             .width(78.dp)
                             .clip(RoundedCornerShape(16.dp))
-                            .clickable { onSelectWallpaper(wp) }
+                            .clickable {
+                                val initDim = if (selected) dimSliderValue.toLong().coerceIn(0L, 85L) else 0L
+                                previewTarget = WallpaperPreviewTarget.Preset(wp, initDim)
+                            }
                             .padding(4.dp)
                     ) {
                         Box(
@@ -560,6 +631,451 @@ fun WallpaperPickerSheet(
                 }
             }
             Spacer(modifier = Modifier.height(10.dp))
+        }
+    }
+
+    previewTarget?.let { target ->
+        WallpaperPreviewDialog(
+            target = target,
+            onDismiss = { previewTarget = null },
+            onApplyPhoto = { b64, dim ->
+                previewTarget = null
+                onSetCustomPhoto(b64, dim)
+            },
+            onApplyPreset = { preset, dim ->
+                previewTarget = null
+                onSelectWallpaper(preset, dim)
+            },
+            onError = onNotify
+        )
+    }
+}
+
+@Composable
+private fun WallpaperPreviewDialog(
+    target: WallpaperPreviewTarget,
+    onDismiss: () -> Unit,
+    onApplyPhoto: (String, Long) -> Unit,
+    onApplyPreset: (ChatWallpaper, Long) -> Unit,
+    onError: (String) -> Unit
+) {
+    val scope = rememberCoroutineScope()
+    var scale by remember(target) { mutableFloatStateOf(1f) }
+    var offsetX by remember(target) { mutableFloatStateOf(0f) }
+    var offsetY by remember(target) { mutableFloatStateOf(0f) }
+    var brightnessAdjust by remember(target) { mutableFloatStateOf(0f) }
+    var dimPercent by remember(target) {
+        mutableFloatStateOf(
+            when (target) {
+                is WallpaperPreviewTarget.Photo -> target.initialDim.toFloat().coerceIn(0f, 85f)
+                is WallpaperPreviewTarget.Preset -> target.initialDim.toFloat().coerceIn(0f, 85f)
+            }
+        )
+    }
+    var viewportSize by remember { mutableStateOf(IntSize.Zero) }
+    var isSaving by remember { mutableStateOf(false) }
+
+    Dialog(
+        onDismissRequest = { if (!isSaving) onDismiss() },
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false
+        )
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color(0xFF0B0C12))
+        ) {
+            // Simulated Chat Top Bar
+            Surface(
+                color = MaterialTheme.colorScheme.surface,
+                tonalElevation = 2.dp,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .statusBarsPadding()
+                        .padding(horizontal = 6.dp, vertical = 8.dp)
+                ) {
+                    IconButton(
+                        onClick = { if (!isSaving) onDismiss() },
+                        modifier = Modifier.testTag("wallpaper_preview_cancel_icon")
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = "Cancel preview"
+                        )
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Wallpaper Preview",
+                            style = MaterialTheme.typography.titleMedium,
+                            fontWeight = FontWeight.SemiBold
+                        )
+                        Text(
+                            text = when (target) {
+                                is WallpaperPreviewTarget.Photo -> "Pinch & drag photo · Adjust brightness"
+                                is WallpaperPreviewTarget.Preset -> "Preset · ${target.preset.label}"
+                            },
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    IconButton(
+                        onClick = {
+                            scale = 1f
+                            offsetX = 0f
+                            offsetY = 0f
+                            brightnessAdjust = 0f
+                            dimPercent = when (target) {
+                                is WallpaperPreviewTarget.Photo -> 20f
+                                is WallpaperPreviewTarget.Preset -> 0f
+                            }
+                        }
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Refresh,
+                            contentDescription = "Reset adjustments"
+                        )
+                    }
+                }
+            }
+
+            // WhatsApp-style Interactive Chat Viewport
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .clipToBounds()
+                    .onSizeChanged { viewportSize = it }
+            ) {
+                when (target) {
+                    is WallpaperPreviewTarget.Photo -> {
+                        val imageBitmap = remember(target.bitmap) { target.bitmap.asImageBitmap() }
+                        val bw = target.bitmap.width.coerceAtLeast(1).toFloat()
+                        val bh = target.bitmap.height.coerceAtLeast(1).toFloat()
+                        val vw = viewportSize.width.coerceAtLeast(1).toFloat()
+                        val vh = viewportSize.height.coerceAtLeast(1).toFloat()
+                        val baseScale = maxOf(vw / bw, vh / bh)
+                        val totalScale = baseScale * scale
+                        val maxPanX = ((bw * totalScale - vw) / 2f).coerceAtLeast(0f)
+                        val maxPanY = ((bh * totalScale - vh) / 2f).coerceAtLeast(0f)
+                        val shift = brightnessAdjust.coerceIn(-0.40f, 0.40f) * 255f
+                        val brightnessFilter = remember(shift) {
+                            ColorFilter.colorMatrix(
+                                ColorMatrix(
+                                    floatArrayOf(
+                                        1f, 0f, 0f, 0f, shift,
+                                        0f, 1f, 0f, 0f, shift,
+                                        0f, 0f, 1f, 0f, shift,
+                                        0f, 0f, 0f, 1f, 0f
+                                    )
+                                )
+                            )
+                        }
+
+                        Image(
+                            bitmap = imageBitmap,
+                            contentDescription = "Wallpaper preview",
+                            contentScale = ContentScale.Crop,
+                            colorFilter = brightnessFilter,
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .pointerInput(target.bitmap, viewportSize) {
+                                    detectTransformGestures { _, pan, zoom, _ ->
+                                        val nextScale = (scale * zoom).coerceIn(1f, 4f)
+                                        val nextTotal = baseScale * nextScale
+                                        val nextMaxX = ((bw * nextTotal - vw) / 2f).coerceAtLeast(0f)
+                                        val nextMaxY = ((bh * nextTotal - vh) / 2f).coerceAtLeast(0f)
+                                        scale = nextScale
+                                        offsetX = (offsetX + pan.x).coerceIn(-nextMaxX, nextMaxX)
+                                        offsetY = (offsetY + pan.y).coerceIn(-nextMaxY, nextMaxY)
+                                    }
+                                }
+                                .pointerInput(target.bitmap) {
+                                    detectTapGestures(
+                                        onDoubleTap = {
+                                            scale = 1f
+                                            offsetX = 0f
+                                            offsetY = 0f
+                                        }
+                                    )
+                                }
+                                .graphicsLayer {
+                                    transformOrigin = TransformOrigin.Center
+                                    scaleX = scale
+                                    scaleY = scale
+                                    translationX = offsetX.coerceIn(-maxPanX, maxPanX)
+                                    translationY = offsetY.coerceIn(-maxPanY, maxPanY)
+                                }
+                        )
+
+                        val dimAlpha = (dimPercent / 100f).coerceIn(0f, 0.85f)
+                        if (dimAlpha > 0f) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .background(Color.Black.copy(alpha = dimAlpha))
+                            )
+                        }
+                    }
+
+                    is WallpaperPreviewTarget.Preset -> {
+                        ChatWallpaperBackdrop(
+                            wallpaperState = ActiveChatWallpaperState(
+                                preset = target.preset,
+                                customImageBase64 = "",
+                                dimPercent = dimPercent.toLong().coerceIn(0L, 85L)
+                            )
+                        )
+                    }
+                }
+
+                // Sample Chat Bubbles Overlay (matches real chat readability)
+                Column(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = 16.dp, vertical = 18.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.82f)
+                        ) {
+                            Text(
+                                text = "Today",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+
+                    // Incoming sample bubble
+                    Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterStart) {
+                        Surface(
+                            shape = RoundedCornerShape(topStart = 4.dp, topEnd = 18.dp, bottomStart = 18.dp, bottomEnd = 18.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.94f),
+                            tonalElevation = 2.dp,
+                            modifier = Modifier.widthIn(max = 270.dp)
+                        ) {
+                            Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
+                                Text(
+                                    text = "Hey! How does this wallpaper look?",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Text(
+                                    text = "10:24 AM",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                                    modifier = Modifier.align(Alignment.End)
+                                )
+                            }
+                        }
+                    }
+
+                    // Outgoing sample bubble
+                    Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
+                        Surface(
+                            shape = RoundedCornerShape(topStart = 18.dp, topEnd = 4.dp, bottomStart = 18.dp, bottomEnd = 18.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.95f),
+                            tonalElevation = 2.dp,
+                            modifier = Modifier.widthIn(max = 270.dp)
+                        ) {
+                            Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
+                                Text(
+                                    text = "Set your wallpaper after previewing brightness & framing ✨",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer
+                                )
+                                Text(
+                                    text = "10:25 AM ✓✓",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.75f),
+                                    modifier = Modifier.align(Alignment.End)
+                                )
+                            }
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.weight(1f))
+
+                    if (target is WallpaperPreviewTarget.Photo) {
+                        Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                            Surface(
+                                shape = RoundedCornerShape(50),
+                                color = Color.Black.copy(alpha = 0.56f)
+                            ) {
+                                Text(
+                                    text = "Drag & pinch to frame · Double-tap to reset",
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = Color.White,
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Bottom WhatsApp-style Brightness / Dimming & Set Wallpaper Bar (flush to bottom)
+            Surface(
+                color = MaterialTheme.colorScheme.surface,
+                tonalElevation = 6.dp,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .navigationBarsPadding()
+                        .padding(horizontal = 18.dp, vertical = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    if (target is WallpaperPreviewTarget.Photo) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Brightness6,
+                                contentDescription = "Brightness",
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(20.dp)
+                            )
+                            Text(
+                                text = "Brightness",
+                                style = MaterialTheme.typography.labelMedium,
+                                modifier = Modifier.width(74.dp)
+                            )
+                            Slider(
+                                value = brightnessAdjust,
+                                onValueChange = { brightnessAdjust = it },
+                                valueRange = -0.40f..0.40f,
+                                colors = SliderDefaults.colors(
+                                    thumbColor = MaterialTheme.colorScheme.primary,
+                                    activeTrackColor = MaterialTheme.colorScheme.primary
+                                ),
+                                modifier = Modifier.weight(1f)
+                            )
+                            val pct = (brightnessAdjust * 100f).roundToInt()
+                            Text(
+                                text = if (pct > 0) "+$pct%" else "$pct%",
+                                style = MaterialTheme.typography.labelMedium,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.width(44.dp)
+                            )
+                        }
+                    }
+
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.BrightnessMedium,
+                            contentDescription = "Wallpaper dimming",
+                            tint = MaterialTheme.colorScheme.secondary,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Text(
+                            text = "Dimming",
+                            style = MaterialTheme.typography.labelMedium,
+                            modifier = Modifier.width(74.dp)
+                        )
+                        Slider(
+                            value = dimPercent,
+                            onValueChange = { dimPercent = it },
+                            valueRange = 0f..85f,
+                            modifier = Modifier.weight(1f)
+                        )
+                        Text(
+                            text = "${dimPercent.roundToInt()}%",
+                            style = MaterialTheme.typography.labelMedium,
+                            fontWeight = FontWeight.Bold,
+                            color = MaterialTheme.colorScheme.secondary,
+                            modifier = Modifier.width(44.dp)
+                        )
+                    }
+
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        OutlinedButton(
+                            onClick = { if (!isSaving) onDismiss() },
+                            enabled = !isSaving,
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("wallpaper_preview_cancel_button")
+                        ) {
+                            Text("Cancel")
+                        }
+                        Button(
+                            onClick = {
+                                if (isSaving) return@Button
+                                when (target) {
+                                    is WallpaperPreviewTarget.Preset -> {
+                                        onApplyPreset(target.preset, dimPercent.roundToInt().toLong().coerceIn(0L, 85L))
+                                    }
+                                    is WallpaperPreviewTarget.Photo -> {
+                                        isSaving = true
+                                        scope.launch {
+                                            val encoded = withContext(Dispatchers.IO) {
+                                                ChatgramMediaHelper.renderWallpaperCropToBase64(
+                                                    source = target.bitmap,
+                                                    viewportWidthPx = viewportSize.width.coerceAtLeast(720),
+                                                    viewportHeightPx = viewportSize.height.coerceAtLeast(1200),
+                                                    userScale = scale,
+                                                    panOffsetX = offsetX,
+                                                    panOffsetY = offsetY,
+                                                    brightnessAdjust = brightnessAdjust
+                                                )
+                                            }
+                                            isSaving = false
+                                            encoded.onSuccess { b64 ->
+                                                onApplyPhoto(b64, dimPercent.roundToInt().toLong().coerceIn(0L, 85L))
+                                            }.onFailure {
+                                                onError(it.localizedMessage ?: "Could not save wallpaper")
+                                            }
+                                        }
+                                    }
+                                }
+                            },
+                            enabled = !isSaving,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = MaterialTheme.colorScheme.primary
+                            ),
+                            modifier = Modifier
+                                .weight(1.3f)
+                                .height(48.dp)
+                                .testTag("wallpaper_preview_set_button")
+                        ) {
+                            if (isSaving) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(18.dp),
+                                    strokeWidth = 2.dp,
+                                    color = MaterialTheme.colorScheme.onPrimary
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text("Setting…")
+                            } else {
+                                Icon(Icons.Filled.Check, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text("Set Wallpaper")
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 }
@@ -628,7 +1144,7 @@ fun NewChatBottomSheet(
                             value = handleInput,
                             onValueChange = { handleInput = it },
                             label = { Text("Instagram-style @id") },
-                            placeholder = { Text("e.g. diva_king") },
+                            placeholder = { Text("Enter @id") },
                             leadingIcon = { Icon(Icons.Filled.AlternateEmail, contentDescription = null) },
                             singleLine = true,
                             modifier = Modifier

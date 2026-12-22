@@ -31,6 +31,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.AlternateEmail
@@ -72,6 +73,8 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
@@ -423,9 +426,13 @@ fun AuthScreen(
                                 .take(24)
                         },
                         label = { Text("User Name (@id)") },
-                        placeholder = { Text("e.g. diva_king") },
+                        placeholder = { Text("Enter username") },
                         leadingIcon = { Icon(Icons.Filled.AlternateEmail, contentDescription = null) },
                         trailingIcon = { Icon(Icons.Outlined.PersonOutline, contentDescription = null) },
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = KeyboardType.Ascii,
+                            imeAction = ImeAction.Next
+                        ),
                         singleLine = true,
                         shape = RoundedCornerShape(16.dp),
                         colors = glassFieldColors,
@@ -449,6 +456,10 @@ fun AuthScreen(
                             }
                         },
                         visualTransformation = if (showPasscode) VisualTransformation.None else PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = KeyboardType.Password,
+                            imeAction = ImeAction.Done
+                        ),
                         singleLine = true,
                         shape = RoundedCornerShape(16.dp),
                         colors = glassFieldColors,

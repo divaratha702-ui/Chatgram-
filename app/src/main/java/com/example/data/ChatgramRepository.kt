@@ -669,11 +669,16 @@ class ChatgramRepository(
         }
     }
 
-    suspend fun setChatWallpaper(chatId: String, wallpaperId: String): Result<Unit> =
+    suspend fun setChatWallpaper(
+        chatId: String,
+        wallpaperId: String,
+        wallpaperDimAlpha: Long = 0L
+    ): Result<Unit> =
         updateChatPreference(
             chatId = chatId,
             wallpaperId = wallpaperId,
-            customWallpaperBase64 = ""
+            customWallpaperBase64 = "",
+            wallpaperDimAlpha = wallpaperDimAlpha
         )
 
     suspend fun setCustomChatWallpaper(

@@ -876,12 +876,15 @@ private fun ChatgramApprovedContent(
         WallpaperPickerSheet(
             currentState = activeChatWallpaperState,
             onDismiss = { showWallpaperSheet = false },
-            onSelectWallpaper = { wp ->
-                viewModel.setWallpaper(activeChatRoom.id, wp)
+            onSelectWallpaper = { wp, dim ->
+                viewModel.setWallpaper(activeChatRoom.id, wp, dim)
                 showWallpaperSheet = false
             },
             onSetCustomPhoto = { b64, dim ->
                 viewModel.setCustomPhotoWallpaper(activeChatRoom.id, b64, dim)
+                if (b64.isNotBlank()) {
+                    showWallpaperSheet = false
+                }
             },
             onUpdateDimPercent = { dim ->
                 viewModel.setWallpaperDim(activeChatRoom.id, activeChatWallpaperState, dim)

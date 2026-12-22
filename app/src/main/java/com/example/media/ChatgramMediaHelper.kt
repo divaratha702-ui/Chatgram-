@@ -12,8 +12,14 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Canvas
+import android.graphics.ColorMatrix
+import android.graphics.ColorMatrixColorFilter
+import android.graphics.Matrix
+import android.graphics.Paint
 import android.hardware.biometrics.BiometricManager
 import android.hardware.biometrics.BiometricPrompt
+import android.media.ExifInterface
 import android.media.MediaMetadataRetriever
 import android.media.MediaPlayer
 import android.media.MediaRecorder
@@ -410,6 +416,154 @@ object ChatgramMediaHelper {
 
             if (encoded.isBlank() || encoded.length > 520_000) {
                 Result.failure(IllegalArgumentException("Image is too large even after compression. Choose a smaller photo."))
+            } else {
+                Result.success(encoded)
+            }
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    fun decodeUriToOrientedBitmap(
+        context: Context,
+        uri: Uri,
+        maxDimension: Int = 1600
+    ): Result<Bitmap> {
+        return try {
+            val resolver = context.contentResolver
+            val orientation = runCatching {
+                resolver.openInputStream(uri)?.use { stream ->
+                    ExifInterface(stream).getAttributeInt(
+                        ExifInterface.TAG_ORIENTATION,
+                        ExifInterface.ORIENTATION_NORMAL
+                    )
+                } ?: ExifInterface.ORIENTATION_NORMAL
+            }.getOrDefault(ExifInterface.ORIENTATION_NORMAL)
+
+            val boundsOpts = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            resolver.openInputStream(uri)?.use { stream ->
+                BitmapFactory.decodeStream(stream, null, boundsOpts)
+            }
+            val origW = boundsOpts.outWidth.coerceAtLeast(1)
+            val origH = boundsOpts.outHeight.coerceAtLeast(1)
+            var sampleSize = 1
+            while (max(origW, origH) / sampleSize > maxDimension * 2) {
+                sampleSize *= 2
+            }
+
+            val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
+            val raw = resolver.openInputStream(uri)?.use { stream ->
+                BitmapFactory.decodeStream(stream, null, decodeOpts)
+            } ?: return Result.failure(IllegalStateException("Could not decode selected image."))
+
+            val exifMatrix = Matrix().apply {
+                when (orientation) {
+                    ExifInterface.ORIENTATION_ROTATE_90 -> postRotate(90f)
+                    ExifInterface.ORIENTATION_ROTATE_180 -> postRotate(180f)
+                    ExifInterface.ORIENTATION_ROTATE_270 -> postRotate(270f)
+                    ExifInterface.ORIENTATION_FLIP_HORIZONTAL -> postScale(-1f, 1f)
+                    ExifInterface.ORIENTATION_FLIP_VERTICAL -> postScale(1f, -1f)
+                    ExifInterface.ORIENTATION_TRANSPOSE -> {
+                        postRotate(90f)
+                        postScale(-1f, 1f)
+                    }
+                    ExifInterface.ORIENTATION_TRANSVERSE -> {
+                        postRotate(270f)
+                        postScale(-1f, 1f)
+                    }
+                }
+            }
+
+            val oriented = if (!exifMatrix.isIdentity) {
+                Bitmap.createBitmap(raw, 0, 0, raw.width, raw.height, exifMatrix, true).also {
+                    if (it != raw) raw.recycle()
+                }
+            } else {
+                raw
+            }
+
+            val scale = minOf(1f, maxDimension.toFloat() / max(oriented.width, oriented.height).toFloat())
+            val finalBmp = if (scale < 1f) {
+                val tw = (oriented.width * scale).toInt().coerceAtLeast(1)
+                val th = (oriented.height * scale).toInt().coerceAtLeast(1)
+                Bitmap.createScaledBitmap(oriented, tw, th, true).also {
+                    if (it != oriented) oriented.recycle()
+                }
+            } else {
+                oriented
+            }
+            Result.success(finalBmp)
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    fun renderWallpaperCropToBase64(
+        source: Bitmap,
+        viewportWidthPx: Int,
+        viewportHeightPx: Int,
+        userScale: Float,
+        panOffsetX: Float,
+        panOffsetY: Float,
+        brightnessAdjust: Float = 0f,
+        maxOutputDim: Int = 1080,
+        maxBase64Length: Int = 390_000
+    ): Result<String> {
+        return try {
+            val vw = viewportWidthPx.coerceAtLeast(360).toFloat()
+            val vh = viewportHeightPx.coerceAtLeast(640).toFloat()
+            val bw = source.width.coerceAtLeast(1).toFloat()
+            val bh = source.height.coerceAtLeast(1).toFloat()
+
+            val baseScale = maxOf(vw / bw, vh / bh)
+            val safeScale = userScale.coerceIn(1f, 4f)
+            val totalScale = baseScale * safeScale
+            val maxPanX = ((bw * totalScale - vw) / 2f).coerceAtLeast(0f)
+            val maxPanY = ((bh * totalScale - vh) / 2f).coerceAtLeast(0f)
+            val clampedX = panOffsetX.coerceIn(-maxPanX, maxPanX)
+            val clampedY = panOffsetY.coerceIn(-maxPanY, maxPanY)
+
+            val outScale = minOf(1f, maxOutputDim.toFloat() / max(vw, vh))
+            val outW = (vw * outScale).toInt().coerceAtLeast(180)
+            val outH = (vh * outScale).toInt().coerceAtLeast(320)
+
+            val outBitmap = Bitmap.createBitmap(outW, outH, Bitmap.Config.ARGB_8888)
+            val canvas = Canvas(outBitmap)
+            val matrix = Matrix().apply {
+                postTranslate(-bw / 2f, -bh / 2f)
+                postScale(totalScale * outScale, totalScale * outScale)
+                postTranslate(outW / 2f + clampedX * outScale, outH / 2f + clampedY * outScale)
+            }
+            val paint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+            val shift = brightnessAdjust.coerceIn(-0.45f, 0.45f) * 255f
+            if (kotlin.math.abs(shift) > 0.5f) {
+                paint.colorFilter = ColorMatrixColorFilter(
+                    ColorMatrix(
+                        floatArrayOf(
+                            1f, 0f, 0f, 0f, shift,
+                            0f, 1f, 0f, 0f, shift,
+                            0f, 0f, 1f, 0f, shift,
+                            0f, 0f, 0f, 1f, 0f
+                        )
+                    )
+                )
+            }
+            canvas.drawBitmap(source, matrix, paint)
+
+            var quality = 84
+            var encoded = ""
+            while (quality >= 35) {
+                val out = ByteArrayOutputStream()
+                outBitmap.compress(Bitmap.CompressFormat.JPEG, quality, out)
+                val candidate = Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
+                encoded = candidate
+                if (candidate.length <= maxBase64Length) break
+                quality -= 10
+            }
+            outBitmap.recycle()
+
+            if (encoded.isBlank() || encoded.length > 445_000) {
+                Result.failure(IllegalArgumentException("Wallpaper image too large. Try zooming less or a smaller photo."))
             } else {
                 Result.success(encoded)
             }

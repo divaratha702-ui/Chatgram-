@@ -98,6 +98,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -751,26 +752,14 @@ fun ChatDetailScreen(
             )
         }
     ) { innerPadding ->
-        Box(
+        Column(
             modifier = Modifier
                 .fillMaxSize()
                 .padding(innerPadding)
         ) {
-            ChatWallpaperBackdrop(wallpaperState = wallpaperState)
-
             val isPendingRequest = room != null && room.roomType == "direct" && room.requestStatus == "pending"
             val isIncomingRequestForMe = isPendingRequest && room?.requestRecipientId == currentUserId
             val isOutgoingPending = isPendingRequest && room?.requestSenderId == currentUserId
-
-            Box(
-                modifier = Modifier.fillMaxSize(),
-                contentAlignment = Alignment.TopCenter
-            ) {
-                Column(
-                    modifier = Modifier
-                        .widthIn(max = 760.dp)
-                        .fillMaxSize()
-                ) {
                     if (isIncomingRequestForMe && room != null) {
                         Surface(
                             color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
@@ -879,7 +868,15 @@ fun ChatDetailScreen(
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxWidth()
+                            .clipToBounds(),
+                        contentAlignment = Alignment.TopCenter
                     ) {
+                        ChatWallpaperBackdrop(wallpaperState = wallpaperState)
+                        Box(
+                            modifier = Modifier
+                                .widthIn(max = 760.dp)
+                                .fillMaxSize()
+                        ) {
                         when (messagesState) {
                             is UiState.Loading -> {
                                 Box(
@@ -1059,16 +1056,26 @@ fun ChatDetailScreen(
                                 }
                             }
                         }
+                        }
                     }
 
-                    // Bottom Composer (uses union of navigationBars + ime to avoid double padding gaps)
+                    // Bottom Composer (solid surface extending through navigationBars + ime so wallpaper never bleeds underneath)
                     Surface(
-                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.96f),
+                        color = MaterialTheme.colorScheme.surface,
                         tonalElevation = 3.dp,
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime))
+                        modifier = Modifier.fillMaxWidth()
                     ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .windowInsetsPadding(WindowInsets.navigationBars.union(WindowInsets.ime)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .widthIn(max = 760.dp)
+                                    .fillMaxWidth()
+                            ) {
                         if (isPeerBlocked && otherPeerId != null) {
                             Row(
                                 modifier = Modifier
@@ -1557,9 +1564,9 @@ fun ChatDetailScreen(
                                 }
                             }
                         }
+                            }
+                        }
                     }
-                }
-            }
         }
     }
 
