@@ -359,7 +359,7 @@ fun ChatDetailScreen(
                 runCatching {
                     val fmt = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.getDefault())
                     val sb = StringBuilder()
-                    sb.appendLine("Chatgram Export: $title")
+                    sb.appendLine("Chato Export: $title")
                     sb.appendLine("Exported on: ${fmt.format(Date())}")
                     sb.appendLine("====================================")
                     allMessages.forEach { msg ->
@@ -375,7 +375,7 @@ fun ChatDetailScreen(
                         sb.appendLine("[$dateStr] ${msg.senderName}: $body")
                     }
                     val dir = File(context.cacheDir, "exports").apply { mkdirs() }
-                    val file = File(dir, "chatgram_${targetRoom.id}.txt")
+                    val file = File(dir, "chato_${targetRoom.id}.txt")
                     file.writeText(sb.toString())
                     FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
                 }
@@ -383,7 +383,7 @@ fun ChatDetailScreen(
             result.onSuccess { uri ->
                 val shareIntent = Intent(Intent.ACTION_SEND).apply {
                     type = "text/plain"
-                    putExtra(Intent.EXTRA_SUBJECT, "Chatgram Export - $title")
+                    putExtra(Intent.EXTRA_SUBJECT, "Chato Export - $title")
                     putExtra(Intent.EXTRA_STREAM, uri)
                     addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                 }

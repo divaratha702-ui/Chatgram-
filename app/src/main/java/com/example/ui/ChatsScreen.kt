@@ -227,7 +227,7 @@ fun ChatsScreen(
                                                 fontWeight = FontWeight.ExtraBold
                                             )
                                         ) {
-                                            append("Chat")
+                                            append("Cha")
                                         }
                                         withStyle(
                                             SpanStyle(
@@ -235,7 +235,7 @@ fun ChatsScreen(
                                                 fontWeight = FontWeight.ExtraBold
                                             )
                                         ) {
-                                            append("gram")
+                                            append("to")
                                         }
                                     },
                                     style = MaterialTheme.typography.headlineSmall
@@ -478,7 +478,7 @@ fun ChatsScreen(
                                 )
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Text(
-                                    text = "Find Chatgram ID @$cleanIdCandidate",
+                                    text = "Find Chato ID @$cleanIdCandidate",
                                     style = MaterialTheme.typography.labelLarge,
                                     color = MaterialTheme.colorScheme.onSurface
                                 )

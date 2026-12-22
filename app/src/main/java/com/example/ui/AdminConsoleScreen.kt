@@ -281,7 +281,7 @@ fun AdminConsoleScreen(
                             Column(modifier = Modifier.weight(1f)) {
                                 Text("Enable App Lock", style = MaterialTheme.typography.titleSmall)
                                 Text(
-                                    "Require PIN or biometric to open Chatgram",
+                                    "Require PIN or biometric to open Chato",
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -563,7 +563,7 @@ private fun AccessRequestCard(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = req.displayName.ifBlank { "Chatgram User" },
+                        text = req.displayName.ifBlank { "Chato User" },
                         style = MaterialTheme.typography.titleMedium,
                         fontWeight = FontWeight.Bold
                     )

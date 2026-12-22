@@ -1,5 +1,5 @@
 {
-  "name": "Chatgram",
+  "name": "Chato",
   "description": "Real-time social messaging app for direct chats, group rooms, and shared moments.",
   "requestFramePermissions": [],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]

@@ -96,7 +96,7 @@ fun CallsHistoryScreen(
                         fontWeight = FontWeight.Bold
                     )
                     Text(
-                        text = "Voice & video calls with your Chatgram contacts",
+                        text = "Voice & video calls with your Chato contacts",
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -224,7 +224,7 @@ fun CallsHistoryScreen(
                                         Spacer(modifier = Modifier.width(12.dp))
                                         Column(modifier = Modifier.weight(1f)) {
                                             Text(
-                                                text = peerName.ifBlank { "Chatgram Call" },
+                                                text = peerName.ifBlank { "Chato Call" },
                                                 style = MaterialTheme.typography.titleMedium,
                                                 fontWeight = FontWeight.Bold,
                                                 maxLines = 1,

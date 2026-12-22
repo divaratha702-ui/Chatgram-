@@ -137,10 +137,10 @@ fun ProfileScreen(
         mutableStateOf(userAccount?.handle ?: "")
     }
     var bio by remember(publicProfile?.bio) {
-        mutableStateOf(publicProfile?.bio ?: "Hey there! I'm on Chatgram.")
+        mutableStateOf(publicProfile?.bio ?: "Hey there! I'm on Chato.")
     }
     var statusText by remember(publicProfile?.statusText) {
-        mutableStateOf(publicProfile?.statusText ?: "Online on Chatgram")
+        mutableStateOf(publicProfile?.statusText ?: "Online on Chato")
     }
     var avatarEmoji by remember(publicProfile?.avatarEmoji) {
         mutableStateOf(publicProfile?.avatarEmoji ?: "💬")
@@ -263,7 +263,7 @@ fun ProfileScreen(
                                 imageBase64 = avatarImageBase64
                             )
                             Text(
-                                text = displayName.ifBlank { "Chatgrammer" },
+                                text = displayName.ifBlank { "Chato User" },
                                 style = MaterialTheme.typography.headlineSmall,
                                 fontWeight = FontWeight.Bold,
                                 textAlign = TextAlign.Center,
@@ -491,7 +491,7 @@ fun ProfileScreen(
                                     .filter { ch -> ch in 'a'..'z' || ch in '0'..'9' || ch == '_' }
                                     .take(24)
                             },
-                            label = { Text("Chatgram @id") },
+                            label = { Text("Chato @id") },
                             leadingIcon = { Icon(Icons.Filled.AlternateEmail, contentDescription = null) },
                             supportingText = { Text("3–24 chars: lowercase letters, numbers, underscores") },
                             singleLine = true,
@@ -609,7 +609,7 @@ fun ProfileScreen(
                             modifier = Modifier.padding(16.dp),
                             verticalArrangement = Arrangement.spacedBy(12.dp)
                         ) {
-                            Text("Chatgram Color Theme", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                            Text("Chato Color Theme", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                             ChatgramThemePreset.entries.forEach { preset ->
                                 val selected = activeColorIndex == preset.index
                                 val swatchColor = if (darkThemeEnabled) preset.swatchDark else preset.swatchLight

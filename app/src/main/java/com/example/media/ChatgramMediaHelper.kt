@@ -317,7 +317,7 @@ object ChatgramNotificationHelper {
                 "Chat Messages",
                 NotificationManager.IMPORTANCE_HIGH
             ).apply {
-                description = "Alerts for new Chatgram messages and admin requests"
+                description = "Alerts for new Chato messages and admin requests"
                 enableVibration(true)
             }
             val callChannel = NotificationChannel(
@@ -325,7 +325,7 @@ object ChatgramNotificationHelper {
                 "Voice & Video Calls",
                 NotificationManager.IMPORTANCE_HIGH
             ).apply {
-                description = "Incoming Chatgram voice and video calls"
+                description = "Incoming Chato voice and video calls"
                 enableVibration(true)
             }
             val syncChannel = NotificationChannel(
@@ -355,7 +355,7 @@ object ChatgramNotificationHelper {
         )
         return NotificationCompat.Builder(context, CHANNEL_BACKGROUND_SYNC)
             .setSmallIcon(R.mipmap.ic_launcher_round)
-            .setContentTitle("Chatgram")
+            .setContentTitle("Chato")
             .setContentText("Ready for new messages & calls")
             .setPriority(NotificationCompat.PRIORITY_MIN)
             .setOngoing(true)
@@ -428,7 +428,7 @@ object ChatgramNotificationHelper {
         val builder = NotificationCompat.Builder(context, CHANNEL_CALLS)
             .setSmallIcon(R.mipmap.ic_launcher_round)
             .setContentTitle(label)
-            .setContentText("$callerName is calling on Chatgram")
+            .setContentText("$callerName is calling on Chato")
             .setPriority(NotificationCompat.PRIORITY_MAX)
             .setCategory(NotificationCompat.CATEGORY_CALL)
             .setAutoCancel(true)
@@ -487,7 +487,7 @@ object ChatgramBiometricHelper {
                 )
             } else {
                 builder.setNegativeButton("Use PIN", executor) { _, _ ->
-                    onError("Enter your Chatgram PIN instead.")
+                    onError("Enter your Chato PIN instead.")
                 }
             }
 

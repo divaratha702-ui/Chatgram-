@@ -22,6 +22,6 @@ dependencyResolutionManagement {
   }
 }
 
-rootProject.name = "Chatgram"
+rootProject.name = "Chato"
 
 include(":app")

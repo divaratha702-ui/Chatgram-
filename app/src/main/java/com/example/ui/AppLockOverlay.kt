@@ -58,7 +58,7 @@ import com.example.media.ChatgramBiometricHelper
 @Composable
 fun AppLockOverlay(
     biometricEnabled: Boolean = false,
-    title: String = "Chatgram Locked",
+    title: String = "Chato Locked",
     subtitle: String = "",
     hasPinSet: Boolean = true,
     onVerifyPin: (String) -> Boolean,

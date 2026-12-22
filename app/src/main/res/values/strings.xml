@@ -1,5 +1,5 @@
 <resources>
-    <string name="app_name">Chatgram</string>
+    <string name="app_name">Chato</string>
     <string name="tagline">Private chats, group rooms &amp; HD calls</string>
     <string name="sign_in_google">Continue with Google</string>
     <string name="sign_out">Sign out</string>

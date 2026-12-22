@@ -161,6 +161,8 @@ fun CallOverlayScreen(
         ?: remember { mutableStateOf("Connecting") })
     val hasRemoteVideo by (webRtcManager?.hasRemoteVideo?.collectAsStateWithLifecycle()
         ?: remember { mutableStateOf(false) })
+    val videoQualityLabel by (webRtcManager?.videoQualityLabel?.collectAsStateWithLifecycle()
+        ?: remember { mutableStateOf(if (isVideo) "HD" else "") })
 
     var sentOffer by remember(callSession.id) { mutableStateOf(false) }
     var appliedOffer by remember(callSession.id) { mutableStateOf(false) }
@@ -296,12 +298,35 @@ fun CallOverlayScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = peerName,
-                            style = MaterialTheme.typography.titleLarge,
-                            fontWeight = FontWeight.Bold,
-                            color = Color.White
-                        )
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = peerName,
+                                style = MaterialTheme.typography.titleLarge,
+                                fontWeight = FontWeight.Bold,
+                                color = Color.White
+                            )
+                            if (videoQualityLabel.isNotBlank()) {
+                                Surface(
+                                    shape = RoundedCornerShape(6.dp),
+                                    color = if (videoQualityLabel == "HD") {
+                                        MaterialTheme.colorScheme.primary.copy(alpha = 0.85f)
+                                    } else {
+                                        Color.White.copy(alpha = 0.22f)
+                                    }
+                                ) {
+                                    Text(
+                                        text = videoQualityLabel,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        fontWeight = FontWeight.Bold,
+                                        color = Color.White,
+                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                    )
+                                }
+                            }
+                        }
                         Text(
                             text = statusLabel,
                             style = MaterialTheme.typography.bodyMedium,

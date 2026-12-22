@@ -253,7 +253,7 @@ class ChatgramSyncService : Service() {
                             context = this,
                             notificationId = req.id.hashCode(),
                             title = "New Access Request",
-                            body = "${req.displayName} (@${req.handle}) requested access to Chatgram"
+                            body = "${req.displayName} (@${req.handle}) requested access to Chato"
                         )
                     }
                 }

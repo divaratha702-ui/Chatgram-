@@ -210,7 +210,7 @@ fun ChatgramMainShell(
                 displayName = account.displayName.ifBlank { targetHandle },
                 handle = targetHandle,
                 passcode = safePasscode,
-                note = "Submitted via Chatgram Login"
+                note = "Submitted via Chato Login"
             )
         }
         onConsumedPendingCredentials()
@@ -263,7 +263,7 @@ fun ChatgramMainShell(
             isAppLocked -> {
                 AppLockOverlay(
                     biometricEnabled = account.biometricEnabled,
-                    title = "Chatgram Locked",
+                    title = "Chato Locked",
                     hasPinSet = account.appLockPinHash.isNotBlank(),
                     onVerifyPin = viewModel::unlockWithPin,
                     onBiometricSuccess = viewModel::unlockWithBiometric

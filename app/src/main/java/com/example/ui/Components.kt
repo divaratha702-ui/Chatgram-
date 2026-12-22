@@ -113,7 +113,7 @@ data class PresenceDisplay(
 )
 
 fun formatInstagramPresence(profile: PublicProfile?): PresenceDisplay {
-    if (profile == null) return PresenceDisplay("Chatgram", false)
+    if (profile == null) return PresenceDisplay("Chato", false)
     val last = profile.lastActiveAt?.toDate()
     val diffMs = if (last != null) (Date().time - last.time).coerceAtLeast(0L) else Long.MAX_VALUE
     val mins = diffMs / 60_000L

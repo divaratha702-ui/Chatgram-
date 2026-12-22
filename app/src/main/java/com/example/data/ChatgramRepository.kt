@@ -54,7 +54,7 @@ class ChatgramRepository(
             val snapshot = userDocRef.get().await()
             val rawName = user.displayName?.take(45)?.trim().orEmpty()
                 .ifBlank { user.email?.substringBefore("@")?.take(30).orEmpty() }
-                .ifBlank { "Chatgrammer" }
+                .ifBlank { "Chato User" }
 
             if (snapshot.exists()) {
                 val existing = snapshot.toObject(
@@ -98,7 +98,7 @@ class ChatgramRepository(
                             userId = uid,
                             handle = handle,
                             displayName = existing.displayName.ifBlank { rawName },
-                            bio = "Hey there! I'm on Chatgram.",
+                            bio = "Hey there! I'm on Chato.",
                             statusText = "Available",
                             avatarEmoji = if (isAdmin) "👑" else "💬",
                             accentIndex = 0L,
@@ -186,8 +186,8 @@ class ChatgramRepository(
                     userId = uid,
                     handle = chosenHandle,
                     displayName = rawName,
-                    bio = "Hey there! I'm on Chatgram.",
-                    statusText = "Active on Chatgram",
+                    bio = "Hey there! I'm on Chato.",
+                    statusText = "Active on Chato",
                     avatarEmoji = if (isAdmin) "👑" else "💬",
                     accentIndex = (uid.hashCode().let { if (it < 0) -it else it } % 8).toLong(),
                     presenceStatus = "online"
@@ -254,8 +254,8 @@ class ChatgramRepository(
                         userId = uid,
                         handle = newHandle,
                         displayName = cleanName,
-                        bio = "Hey there! I'm on Chatgram.",
-                        statusText = "Active on Chatgram",
+                        bio = "Hey there! I'm on Chato.",
+                        statusText = "Active on Chato",
                         avatarEmoji = "💬",
                         accentIndex = 0L,
                         presenceStatus = "online"
@@ -855,7 +855,7 @@ class ChatgramRepository(
             ?: return Result.failure(IllegalStateException("Not signed in"))
         val profileResult = lookupHandle(rawHandle)
         val target = profileResult.getOrElse { return Result.failure(it) }
-            ?: return Result.failure(IllegalStateException("No Chatgram ID found for @$rawHandle"))
+            ?: return Result.failure(IllegalStateException("No Chato ID found for @$rawHandle"))
 
         if (target.userId == uid) {
             return createSelfNotesChat(currentUser)
@@ -928,7 +928,7 @@ class ChatgramRepository(
                         "inviteCode" to "",
                         "subtitle" to "Personal cloud scratchpad",
                         "lastMessageText" to "Save links, reminders, and drafts here.",
-                        "lastMessageSenderName" to "Chatgram",
+                        "lastMessageSenderName" to "Chato",
                         "lastMessageAt" to FieldValue.serverTimestamp(),
                         "createdAt" to FieldValue.serverTimestamp(),
                         "updatedAt" to FieldValue.serverTimestamp()
@@ -1155,7 +1155,7 @@ class ChatgramRepository(
             return Result.failure(IllegalStateException("Only the group creator can add members."))
         }
         val target = lookupHandle(rawHandle).getOrElse { return Result.failure(it) }
-            ?: return Result.failure(IllegalStateException("No Chatgram ID found for @$rawHandle"))
+            ?: return Result.failure(IllegalStateException("No Chato ID found for @$rawHandle"))
         if (target.userId in room.participantIds) {
             return Result.failure(IllegalStateException("@${target.handle} is already in this group."))
         }
@@ -1659,7 +1659,7 @@ class ChatgramRepository(
         return try {
             val payload = mutableMapOf<String, Any>(
                 "authorId" to uid,
-                "authorName" to author.displayName.ifBlank { "Chatgrammer" }.take(50),
+                "authorName" to author.displayName.ifBlank { "Chato User" }.take(50),
                 "authorHandle" to cleanHandle,
                 "authorEmoji" to authorEmoji.ifBlank { "✨" }.take(12),
                 "caption" to cleanCaption,

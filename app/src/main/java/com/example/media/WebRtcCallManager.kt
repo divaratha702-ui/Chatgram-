@@ -19,7 +19,9 @@ import org.webrtc.MediaStream
 import org.webrtc.PeerConnection
 import org.webrtc.PeerConnectionFactory
 import org.webrtc.RendererCommon
+import org.webrtc.RtpParameters
 import org.webrtc.RtpReceiver
+import org.webrtc.RtpSender
 import org.webrtc.SdpObserver
 import org.webrtc.SessionDescription
 import org.webrtc.SurfaceTextureHelper
@@ -49,6 +51,7 @@ class WebRtcCallManager(
     private var localRenderer: SurfaceViewRenderer? = null
     private var remoteRenderer: SurfaceViewRenderer? = null
     private var remoteVideoTrack: VideoTrack? = null
+    private var videoSender: RtpSender? = null
 
     private var isRemoteDescriptionSet = false
     private val pendingRemoteCandidates = mutableListOf<IceCandidate>()
@@ -58,6 +61,9 @@ class WebRtcCallManager(
 
     private val _hasRemoteVideo = MutableStateFlow(false)
     val hasRemoteVideo: StateFlow<Boolean> = _hasRemoteVideo.asStateFlow()
+
+    private val _videoQualityLabel = MutableStateFlow(if (isVideo) "HD" else "")
+    val videoQualityLabel: StateFlow<String> = _videoQualityLabel.asStateFlow()
 
     init {
         initializeFactory()
@@ -103,13 +109,53 @@ class WebRtcCallManager(
             surfaceTextureHelper = SurfaceTextureHelper.create("CaptureThread", eglContext)
             videoSource = factory?.createVideoSource(capturer.isScreencast)
             capturer.initialize(surfaceTextureHelper, appContext, videoSource?.capturerObserver)
-            capturer.startCapture(640, 480, 24)
+
+            val supported = runCatching { enumerator.getSupportedFormats(deviceName) }.getOrNull().orEmpty()
+            val prefersHd = supported.isEmpty() || supported.any { it.width >= HD_WIDTH && it.height >= HD_HEIGHT }
+            val capturedHd = if (prefersHd) {
+                runCatching {
+                    capturer.startCapture(HD_WIDTH, HD_HEIGHT, HD_FPS)
+                    true
+                }.getOrElse {
+                    Log.w(TAG, "HD 720p30 capture unavailable, falling back to 480p24", it)
+                    false
+                }
+            } else {
+                false
+            }
+            if (!capturedHd) {
+                capturer.startCapture(FALLBACK_WIDTH, FALLBACK_HEIGHT, FALLBACK_FPS)
+                _videoQualityLabel.value = "SD"
+            } else {
+                _videoQualityLabel.value = "HD"
+            }
+
             localVideoTrack = factory?.createVideoTrack("ARDAMSv0", videoSource)?.apply {
                 setEnabled(true)
                 localRenderer?.let { addSink(it) }
             }
         }.onFailure {
             Log.w(TAG, "Camera capture unavailable", it)
+        }
+    }
+
+    private fun configureHdVideoSender(sender: RtpSender?) {
+        if (!isVideo || sender == null) return
+        runCatching {
+            val params = sender.parameters ?: return
+            params.degradationPreference = RtpParameters.DegradationPreference.MAINTAIN_RESOLUTION
+            val targetMaxBitrate = if (_videoQualityLabel.value == "HD") HD_MAX_BITRATE_BPS else FALLBACK_MAX_BITRATE_BPS
+            val targetMinBitrate = if (_videoQualityLabel.value == "HD") HD_MIN_BITRATE_BPS else FALLBACK_MIN_BITRATE_BPS
+            val targetFps = if (_videoQualityLabel.value == "HD") HD_FPS else FALLBACK_FPS
+            params.encodings?.forEach { encoding ->
+                encoding.maxBitrateBps = targetMaxBitrate
+                encoding.minBitrateBps = targetMinBitrate
+                encoding.maxFramerate = targetFps
+                encoding.scaleResolutionDownBy = 1.0
+            }
+            sender.parameters = params
+        }.onFailure {
+            Log.w(TAG, "Unable to apply HD bitrate parameters", it)
         }
     }
 
@@ -158,7 +204,8 @@ class WebRtcCallManager(
         }) ?: return
 
         localAudioTrack?.let { pc.addTrack(it, listOf("ARDAMS")) }
-        localVideoTrack?.let { pc.addTrack(it, listOf("ARDAMS")) }
+        videoSender = localVideoTrack?.let { pc.addTrack(it, listOf("ARDAMS")) }
+        configureHdVideoSender(videoSender)
         peerConnection = pc
     }
 
@@ -168,6 +215,7 @@ class WebRtcCallManager(
             val ctx = eglBase?.eglBaseContext ?: return
             renderer.init(ctx, null)
             renderer.setScalingType(RendererCommon.ScalingType.SCALE_ASPECT_FILL)
+            renderer.setEnableHardwareScaler(true)
             renderer.setMirror(true)
             renderer.setZOrderMediaOverlay(true)
             localVideoTrack?.addSink(renderer)
@@ -208,7 +256,11 @@ class WebRtcCallManager(
         pc.createOffer(object : SimpleSdpObserver() {
             override fun onCreateSuccess(desc: SessionDescription?) {
                 desc ?: return
-                pc.setLocalDescription(SimpleSdpObserver(), desc)
+                pc.setLocalDescription(object : SimpleSdpObserver() {
+                    override fun onSetSuccess() {
+                        configureHdVideoSender(videoSender)
+                    }
+                }, desc)
                 onLocalOffer(desc.description)
             }
         }, constraints)
@@ -228,7 +280,11 @@ class WebRtcCallManager(
                 pc.createAnswer(object : SimpleSdpObserver() {
                     override fun onCreateSuccess(desc: SessionDescription?) {
                         desc ?: return
-                        pc.setLocalDescription(SimpleSdpObserver(), desc)
+                        pc.setLocalDescription(object : SimpleSdpObserver() {
+                            override fun onSetSuccess() {
+                                configureHdVideoSender(videoSender)
+                            }
+                        }, desc)
                         onLocalAnswer(desc.description)
                     }
                 }, constraints)
@@ -243,6 +299,7 @@ class WebRtcCallManager(
             override fun onSetSuccess() {
                 isRemoteDescriptionSet = true
                 flushPendingCandidates()
+                configureHdVideoSender(videoSender)
             }
         }, remoteDesc)
     }
@@ -289,5 +346,15 @@ class WebRtcCallManager(
 
     private companion object {
         const val TAG = "WebRtcCallMgr"
+        const val HD_WIDTH = 1280
+        const val HD_HEIGHT = 720
+        const val HD_FPS = 30
+        const val HD_MAX_BITRATE_BPS = 2_500_000
+        const val HD_MIN_BITRATE_BPS = 600_000
+        const val FALLBACK_WIDTH = 640
+        const val FALLBACK_HEIGHT = 480
+        const val FALLBACK_FPS = 24
+        const val FALLBACK_MAX_BITRATE_BPS = 1_000_000
+        const val FALLBACK_MIN_BITRATE_BPS = 250_000
     }
 }

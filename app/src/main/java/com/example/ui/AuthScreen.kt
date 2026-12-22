@@ -389,7 +389,7 @@ fun AuthScreen(
                         ) {
                             Image(
                                 painter = painterResource(id = R.drawable.chatgram_brand_logo),
-                                contentDescription = "Chatgram Logo",
+                                contentDescription = "Chato Logo",
                                 contentScale = ContentScale.Crop,
                                 modifier = Modifier.fillMaxSize()
                             )
@@ -402,7 +402,7 @@ fun AuthScreen(
                                 color = Color.White
                             )
                             Text(
-                                text = "Welcome back, sign in to Chatgram",
+                                text = "Welcome back, sign in to Chato",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = Color.White.copy(alpha = 0.72f)
                             )
