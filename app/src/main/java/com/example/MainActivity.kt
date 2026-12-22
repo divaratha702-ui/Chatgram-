@@ -23,12 +23,10 @@ import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AdminPanelSettings
-import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.ChatBubble
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.SmartDisplay
 import androidx.compose.material.icons.outlined.AdminPanelSettings
-import androidx.compose.material.icons.outlined.Call
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
 import androidx.compose.material.icons.outlined.PersonOutline
 import androidx.compose.material.icons.outlined.SmartDisplay
@@ -384,9 +382,9 @@ private fun ChatgramApprovedContent(
 
     val isAdmin = account.role == "admin"
     val topLevelRoutes = if (isAdmin) {
-        setOf(ROUTE_CHATS, ROUTE_REELS, ROUTE_CALLS, ROUTE_ADMIN, ROUTE_PROFILE)
+        setOf(ROUTE_CHATS, ROUTE_ADMIN, ROUTE_PROFILE)
     } else {
-        setOf(ROUTE_CHATS, ROUTE_REELS, ROUTE_CALLS, ROUTE_PROFILE)
+        setOf(ROUTE_CHATS, ROUTE_PROFILE)
     }
 
     val navBackStackEntry by navController.currentBackStackEntryAsState()
@@ -496,18 +494,6 @@ private fun ChatgramApprovedContent(
                                 },
                                 label = { Text(stringResource(R.string.tab_reels)) }
                             )
-                            NavigationBarItem(
-                                selected = currentRoute == ROUTE_CALLS,
-                                onClick = { navigateTopLevel(ROUTE_CALLS) },
-                                colors = navItemColors,
-                                icon = {
-                                    Icon(
-                                        imageVector = if (currentRoute == ROUTE_CALLS) Icons.Filled.Call else Icons.Outlined.Call,
-                                        contentDescription = stringResource(R.string.tab_calls)
-                                    )
-                                },
-                                label = { Text(stringResource(R.string.tab_calls)) }
-                            )
                             if (isAdmin) {
                                 NavigationBarItem(
                                     selected = currentRoute == ROUTE_ADMIN,
@@ -587,18 +573,6 @@ private fun ChatgramApprovedContent(
                                 )
                             },
                             label = { Text(stringResource(R.string.tab_reels)) }
-                        )
-                        NavigationRailItem(
-                            selected = currentRoute == ROUTE_CALLS,
-                            onClick = { navigateTopLevel(ROUTE_CALLS) },
-                            colors = railItemColors,
-                            icon = {
-                                Icon(
-                                    imageVector = if (currentRoute == ROUTE_CALLS) Icons.Filled.Call else Icons.Outlined.Call,
-                                    contentDescription = stringResource(R.string.tab_calls)
-                                )
-                            },
-                            label = { Text(stringResource(R.string.tab_calls)) }
                         )
                         if (isAdmin) {
                             NavigationRailItem(
@@ -711,6 +685,11 @@ private fun ChatgramApprovedContent(
                             onToggleLike = { vid -> viewModel.toggleReelLike(context, vid) },
                             onToggleSave = { reel -> viewModel.toggleReelSave(context, reel) },
                             onShareToChat = viewModel::shareReelToChat,
+                            onBack = {
+                                if (!navController.popBackStack()) {
+                                    navigateTopLevel(ROUTE_CHATS)
+                                }
+                            },
                             onNotify = { msg -> scope.launch { snackbarHostState.showSnackbar(msg) } }
                         )
                     }
@@ -722,7 +701,12 @@ private fun ChatgramApprovedContent(
                             chatsState = chatsState,
                             onStartCall = viewModel::startCall,
                             onDeleteCall = { call -> viewModel.deleteCallRecord(call.id) },
-                            onClearAllCalls = viewModel::clearCallHistory
+                            onClearAllCalls = viewModel::clearCallHistory,
+                            onBack = {
+                                if (!navController.popBackStack()) {
+                                    navigateTopLevel(ROUTE_PROFILE)
+                                }
+                            }
                         )
                     }
 
@@ -757,6 +741,11 @@ private fun ChatgramApprovedContent(
                             onUpdateTheme = viewModel::updateThemeAppearance,
                             onSetAccountPrivacy = viewModel::setAccountPrivacy,
                             onUnblockUser = { uid -> viewModel.setUserBlocked(uid, false) },
+                            onOpenCallHistory = {
+                                navController.navigate(ROUTE_CALLS) {
+                                    launchSingleTop = true
+                                }
+                            },
                             onNotify = { msg -> scope.launch { snackbarHostState.showSnackbar(msg) } }
                         )
                     }

@@ -1,5 +1,6 @@
 package com.example.ui
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -19,6 +20,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.CallMade
 import androidx.compose.material.icons.automirrored.filled.CallMissed
 import androidx.compose.material.icons.automirrored.filled.CallReceived
@@ -61,8 +63,10 @@ fun CallsHistoryScreen(
     chatsState: UiState<List<ChatRoom>>,
     onStartCall: (ChatRoom, String) -> Unit,
     onDeleteCall: (CallSession) -> Unit,
-    onClearAllCalls: (List<CallSession>) -> Unit
+    onClearAllCalls: (List<CallSession>) -> Unit,
+    onBack: () -> Unit = {}
 ) {
+    BackHandler(onBack = onBack)
     val rooms = (chatsState as? UiState.Success)?.data.orEmpty()
     val allCalls = (callHistoryState as? UiState.Success)?.data.orEmpty()
     val hasRemovableCalls = allCalls.any { it.status != "ringing" && it.status != "active" }
@@ -85,10 +89,19 @@ fun CallsHistoryScreen(
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(start = 20.dp, end = 12.dp, top = 14.dp, bottom = 14.dp),
+                    .padding(start = 6.dp, end = 12.dp, top = 10.dp, bottom = 10.dp),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                IconButton(
+                    onClick = onBack,
+                    modifier = Modifier.testTag("calls_back_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                        contentDescription = stringResource(R.string.back)
+                    )
+                }
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = stringResource(R.string.tab_calls),

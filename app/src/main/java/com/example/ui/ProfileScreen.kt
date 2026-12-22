@@ -37,6 +37,7 @@ import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.AddPhotoAlternate
 import androidx.compose.material.icons.filled.AlternateEmail
 import androidx.compose.material.icons.filled.Block
+import androidx.compose.material.icons.filled.Call
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ContentCopy
@@ -118,6 +119,7 @@ fun ProfileScreen(
     onUpdateTheme: (Boolean, Long) -> Unit,
     onSetAccountPrivacy: (Boolean) -> Unit,
     onUnblockUser: (String) -> Unit,
+    onOpenCallHistory: () -> Unit,
     onNotify: (String) -> Unit
 ) {
     val context = LocalContext.current
@@ -341,6 +343,17 @@ fun ProfileScreen(
                                 subtitle = "${if (isPrivateAccount) "Private Account" else "Public Account"} · App Lock & alerts",
                                 tag = "open_privacy_settings_button",
                                 onClick = { subPage = ProfileSubPage.PRIVACY }
+                            )
+                            HorizontalDivider(
+                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+                                modifier = Modifier.padding(horizontal = 16.dp)
+                            )
+                            ProfileGroupedRow(
+                                icon = Icons.Filled.Call,
+                                title = "Call History",
+                                subtitle = "Voice & video call logs",
+                                tag = "open_call_history_button",
+                                onClick = onOpenCallHistory
                             )
                         }
                     }

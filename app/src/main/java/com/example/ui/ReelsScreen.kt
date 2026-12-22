@@ -9,16 +9,16 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
 import androidx.compose.animation.core.spring
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -28,6 +28,8 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
@@ -42,6 +44,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
@@ -130,8 +133,10 @@ fun ReelsScreen(
     onToggleLike: (String) -> Unit,
     onToggleSave: (YouTubeReelItem) -> Unit,
     onShareToChat: (ChatRoom, YouTubeReelItem) -> Unit,
+    onBack: () -> Unit,
     onNotify: (String) -> Unit
 ) {
+    BackHandler(onBack = onBack)
     val context = LocalContext.current
     val keyboard = LocalSoftwareKeyboardController.current
 
@@ -300,7 +305,8 @@ fun ReelsScreen(
                             color = Color.Black.copy(alpha = 0.65f),
                             modifier = Modifier
                                 .align(Alignment.BottomCenter)
-                                .padding(bottom = 14.dp)
+                                .navigationBarsPadding()
+                                .padding(bottom = 10.dp)
                         ) {
                             Row(
                                 modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
@@ -324,7 +330,7 @@ fun ReelsScreen(
             }
         }
 
-        // Floating top bar overlay (title + search + category pills)
+        // Compact floating Instagram-style top overlay (back + title + search + slim category pills)
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -332,35 +338,47 @@ fun ReelsScreen(
                 .background(
                     Brush.verticalGradient(
                         colors = listOf(
-                            Color.Black.copy(alpha = 0.72f),
-                            Color.Black.copy(alpha = 0.30f),
+                            Color.Black.copy(alpha = 0.62f),
+                            Color.Black.copy(alpha = 0.22f),
                             Color.Transparent
                         )
                     )
                 )
                 .statusBarsPadding()
-                .padding(top = 8.dp, bottom = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+                .padding(top = 2.dp, bottom = 6.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
         ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(horizontal = 16.dp),
+                    .padding(horizontal = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(2.dp)
                 ) {
+                    IconButton(
+                        onClick = onBack,
+                        modifier = Modifier.testTag("reels_back_button")
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = "Back",
+                            tint = Color.White,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
                     Text(
                         text = "Reels",
                         fontFamily = SyneBrandFamily,
-                        fontWeight = FontWeight.ExtraBold,
-                        fontSize = 24.sp,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 19.sp,
                         color = Color.White
                     )
                     if (searchQuery.isNotBlank()) {
+                        Spacer(modifier = Modifier.width(6.dp))
                         Surface(
                             shape = RoundedCornerShape(50),
                             color = Color(0xFFFF3B6B).copy(alpha = 0.85f)
@@ -372,7 +390,7 @@ fun ReelsScreen(
                                 color = Color.White,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
                             )
                         }
                     }
@@ -386,7 +404,8 @@ fun ReelsScreen(
                         Icon(
                             imageVector = if (showSearchBar) Icons.Filled.Close else Icons.Filled.Search,
                             contentDescription = "Search Reels",
-                            tint = Color.White
+                            tint = Color.White,
+                            modifier = Modifier.size(21.dp)
                         )
                     }
                     IconButton(
@@ -396,7 +415,8 @@ fun ReelsScreen(
                         Icon(
                             imageVector = Icons.Filled.Refresh,
                             contentDescription = "Refresh Reels",
-                            tint = Color.White
+                            tint = Color.White,
+                            modifier = Modifier.size(21.dp)
                         )
                     }
                 }
@@ -407,11 +427,15 @@ fun ReelsScreen(
                     value = searchDraft,
                     onValueChange = { searchDraft = it },
                     placeholder = {
-                        Text("Search Shorts (e.g., Tamil, Comedy, Songs)…", color = Color.White.copy(alpha = 0.65f))
+                        Text(
+                            "Search Shorts (Tamil, Comedy, Songs)…",
+                            fontSize = 13.sp,
+                            color = Color.White.copy(alpha = 0.65f)
+                        )
                     },
                     singleLine = true,
                     leadingIcon = {
-                        Icon(Icons.Filled.Search, contentDescription = null, tint = Color.White)
+                        Icon(Icons.Filled.Search, contentDescription = null, tint = Color.White, modifier = Modifier.size(18.dp))
                     },
                     trailingIcon = {
                         if (searchDraft.isNotBlank()) {
@@ -421,7 +445,7 @@ fun ReelsScreen(
                                     onSearch("")
                                 }
                             ) {
-                                Icon(Icons.Filled.Close, contentDescription = "Clear search", tint = Color.White)
+                                Icon(Icons.Filled.Close, contentDescription = "Clear search", tint = Color.White, modifier = Modifier.size(18.dp))
                             }
                         }
                     },
@@ -441,47 +465,52 @@ fun ReelsScreen(
                         focusedContainerColor = Color.Black.copy(alpha = 0.55f),
                         unfocusedContainerColor = Color.Black.copy(alpha = 0.45f)
                     ),
-                    shape = RoundedCornerShape(16.dp),
+                    shape = RoundedCornerShape(14.dp),
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(horizontal = 16.dp)
+                        .padding(horizontal = 14.dp, vertical = 4.dp)
                         .testTag("reels_search_input")
                 )
             }
 
             LazyRow(
-                contentPadding = PaddingValues(horizontal = 16.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                contentPadding = PaddingValues(horizontal = 12.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 items(ReelCategory.entries) { cat ->
                     val selected = selectedCategory == cat && searchQuery.isBlank()
-                    FilterChip(
-                        selected = selected,
-                        onClick = {
-                            searchDraft = ""
-                            showSearchBar = false
-                            onSelectCategory(cat)
-                        },
-                        label = {
+                    val interaction = remember { MutableInteractionSource() }
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .clickable(
+                                interactionSource = interaction,
+                                indication = null
+                            ) {
+                                searchDraft = ""
+                                showSearchBar = false
+                                onSelectCategory(cat)
+                            }
+                            .testTag("reels_cat_${cat.name.lowercase()}")
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = if (selected) Color.White else Color.Black.copy(alpha = 0.42f),
+                            border = androidx.compose.foundation.BorderStroke(
+                                width = 0.8.dp,
+                                color = if (selected) Color.White else Color.White.copy(alpha = 0.28f)
+                            )
+                        ) {
                             Text(
                                 text = cat.label,
-                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
+                                fontSize = 11.5.sp,
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                color = if (selected) Color.Black else Color.White.copy(alpha = 0.92f),
+                                modifier = Modifier.padding(horizontal = 11.dp, vertical = 5.dp)
                             )
-                        },
-                        colors = FilterChipDefaults.filterChipColors(
-                            containerColor = Color.Black.copy(alpha = 0.45f),
-                            labelColor = Color.White.copy(alpha = 0.88f),
-                            selectedContainerColor = Color.White,
-                            selectedLabelColor = Color.Black
-                        ),
-                        border = FilterChipDefaults.filterChipBorder(
-                            enabled = true,
-                            selected = selected,
-                            borderColor = Color.White.copy(alpha = 0.25f),
-                            selectedBorderColor = Color.White
-                        ),
-                        modifier = Modifier.testTag("reels_cat_${cat.name.lowercase()}")
-                    )
+                        }
+                    }
                 }
             }
         }
@@ -669,13 +698,14 @@ private fun ReelPageItem(
             )
         }
 
-        // Right-side Instagram-style vertical action rail
+        // Right-side sleek Instagram-style vertical action rail (no heavy circles)
         Column(
             modifier = Modifier
                 .align(Alignment.BottomEnd)
-                .padding(end = 12.dp, bottom = 22.dp),
+                .navigationBarsPadding()
+                .padding(end = 6.dp, bottom = 14.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
-            verticalArrangement = Arrangement.spacedBy(14.dp)
+            verticalArrangement = Arrangement.spacedBy(2.dp)
         ) {
             ReelActionButton(
                 icon = if (isLiked) Icons.Filled.Favorite else Icons.Outlined.FavoriteBorder,
@@ -705,50 +735,44 @@ private fun ReelPageItem(
                 onClick = onToggleMute,
                 testTag = "reel_mute_${reel.videoId}"
             )
-            ReelActionButton(
-                icon = Icons.Filled.OpenInNew,
-                label = "YouTube",
-                tint = Color.White,
-                onClick = onOpenExternal,
-                testTag = "reel_external_${reel.videoId}"
-            )
         }
 
-        // Bottom-left creator + title overlay
+        // Bottom-left compact creator + title overlay
         Column(
             modifier = Modifier
                 .align(Alignment.BottomStart)
-                .fillMaxWidth(0.78f)
-                .padding(start = 16.dp, bottom = 22.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
+                .navigationBarsPadding()
+                .fillMaxWidth(0.76f)
+                .padding(start = 14.dp, bottom = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(5.dp)
         ) {
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                horizontalArrangement = Arrangement.spacedBy(7.dp)
             ) {
                 Box(
                     modifier = Modifier
-                        .size(34.dp)
+                        .size(28.dp)
                         .clip(CircleShape)
                         .background(
                             Brush.linearGradient(
                                 listOf(Color(0xFFFF3B6B), Color(0xFFFF8A00))
                             )
                         )
-                        .border(1.5.dp, Color.White.copy(alpha = 0.8f), CircleShape),
+                        .border(1.dp, Color.White.copy(alpha = 0.85f), CircleShape),
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
                         text = reel.channelTitle.trim().take(1).uppercase().ifBlank { "Y" },
                         color = Color.White,
                         fontWeight = FontWeight.Bold,
-                        style = MaterialTheme.typography.labelLarge
+                        fontSize = 12.sp
                     )
                 }
                 Text(
                     text = "@${reel.channelTitle}",
-                    style = MaterialTheme.typography.titleSmall,
-                    fontWeight = FontWeight.Bold,
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
                     color = Color.White,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
@@ -757,39 +781,29 @@ private fun ReelPageItem(
 
             Text(
                 text = reel.title,
-                style = MaterialTheme.typography.bodyMedium,
-                color = Color.White.copy(alpha = 0.95f),
-                maxLines = if (expandTitle) 5 else 2,
+                fontSize = 12.5.sp,
+                lineHeight = 16.sp,
+                color = Color.White.copy(alpha = 0.94f),
+                maxLines = if (expandTitle) 4 else 1,
                 overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.clickable { expandTitle = !expandTitle }
             )
 
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Surface(
-                    shape = RoundedCornerShape(50),
-                    color = Color.White.copy(alpha = 0.16f)
-                ) {
-                    Text(
-                        text = buildString {
-                            append("YouTube Shorts")
-                            if (reel.formattedViews.isNotBlank()) {
-                                append(" · ")
-                                append(reel.formattedViews)
-                                append(" views")
-                            }
-                            if (reel.durationSeconds > 0) {
-                                append(" · ")
-                                append(reel.formattedDuration)
-                            }
-                        },
-                        style = MaterialTheme.typography.labelSmall,
-                        color = Color.White.copy(alpha = 0.9f),
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                    )
+            val metaLine = buildString {
+                if (reel.formattedViews.isNotBlank()) {
+                    append("${reel.formattedViews} views")
                 }
+                if (reel.durationSeconds > 0) {
+                    if (isNotEmpty()) append(" · ")
+                    append(reel.formattedDuration)
+                }
+            }
+            if (metaLine.isNotBlank()) {
+                Text(
+                    text = metaLine,
+                    fontSize = 11.sp,
+                    color = Color.White.copy(alpha = 0.72f)
+                )
             }
         }
     }
@@ -804,28 +818,23 @@ private fun ReelActionButton(
     testTag: String
 ) {
     Column(
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.spacedBy(2.dp)
+        horizontalAlignment = Alignment.CenterHorizontally
     ) {
         IconButton(
             onClick = onClick,
-            modifier = Modifier
-                .size(48.dp)
-                .clip(CircleShape)
-                .background(Color.Black.copy(alpha = 0.36f))
-                .testTag(testTag)
+            modifier = Modifier.testTag(testTag)
         ) {
             Icon(
                 imageVector = icon,
                 contentDescription = label,
                 tint = tint,
-                modifier = Modifier.size(26.dp)
+                modifier = Modifier.size(24.dp)
             )
         }
         Text(
             text = label,
-            style = MaterialTheme.typography.labelSmall,
-            color = Color.White,
+            fontSize = 11.sp,
+            color = Color.White.copy(alpha = 0.92f),
             fontWeight = FontWeight.Medium
         )
     }
