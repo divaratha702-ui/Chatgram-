@@ -5,6 +5,8 @@ import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
+import android.content.ClipData
+import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -18,9 +20,12 @@ import android.media.MediaRecorder
 import android.net.Uri
 import android.os.Build
 import android.os.CancellationSignal
+import android.os.Environment
+import android.provider.MediaStore
 import android.provider.OpenableColumns
 import android.provider.Settings
 import android.util.Base64
+import android.webkit.MimeTypeMap
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.core.app.NotificationCompat
@@ -31,6 +36,8 @@ import com.example.MainActivity
 import com.example.R
 import java.io.ByteArrayOutputStream
 import java.io.File
+import java.io.FileInputStream
+import java.io.FileOutputStream
 import kotlin.math.max
 
 data class PickedFilePayload(
@@ -61,6 +68,66 @@ object ChatgramMediaHelper {
             bytes >= kb -> String.format("%.0f KB", bytes / kb)
             else -> "$bytes B"
         }
+    }
+
+    fun resolveMimeType(fileName: String, rawMime: String): String {
+        val cleanRaw = rawMime.trim().lowercase()
+        if (cleanRaw.isNotBlank() && cleanRaw != "application/octet-stream" && cleanRaw != "*/*") {
+            return rawMime.trim()
+        }
+        val ext = fileName.substringAfterLast('.', "").lowercase()
+        if (ext.isNotBlank()) {
+            MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext)?.let { return it }
+            when (ext) {
+                "mkv" -> return "video/x-matroska"
+                "mp4", "m4v" -> return "video/mp4"
+                "mov" -> return "video/quicktime"
+                "3gp" -> return "video/3gpp"
+                "webm" -> return "video/webm"
+                "pdf" -> return "application/pdf"
+                "jpg", "jpeg" -> return "image/jpeg"
+                "png" -> return "image/png"
+                "webp" -> return "image/webp"
+                "gif" -> return "image/gif"
+                "mp3" -> return "audio/mpeg"
+                "m4a" -> return "audio/mp4"
+                "wav" -> return "audio/wav"
+                "txt", "log", "md" -> return "text/plain"
+                "json" -> return "application/json"
+                "csv" -> return "text/csv"
+                "zip" -> return "application/zip"
+                "apk" -> return "application/vnd.android.package-archive"
+            }
+        }
+        return cleanRaw.ifBlank { "application/octet-stream" }
+    }
+
+    fun ensureFileNameWithExtension(
+        fileName: String,
+        mimeType: String,
+        fallbackBase: String = "attachment"
+    ): String {
+        val sanitized = fileName
+            .replace(Regex("[^a-zA-Z0-9._-]"), "_")
+            .trim('_')
+            .ifBlank { fallbackBase }
+        val extPart = sanitized.substringAfterLast('.', "")
+        val hasValidExt = sanitized.contains('.') && extPart.length in 1..6 && extPart.all { it.isLetterOrDigit() }
+        if (hasValidExt) return sanitized
+        val resolvedMime = resolveMimeType(sanitized, mimeType)
+        val ext = MimeTypeMap.getSingleton().getExtensionFromMimeType(resolvedMime)
+            ?: when {
+                resolvedMime.startsWith("video/") -> "mp4"
+                resolvedMime == "image/png" -> "png"
+                resolvedMime == "image/webp" -> "webp"
+                resolvedMime.startsWith("image/") -> "jpg"
+                resolvedMime == "application/pdf" -> "pdf"
+                resolvedMime.startsWith("text/") -> "txt"
+                resolvedMime.startsWith("audio/") -> "m4a"
+                resolvedMime == "application/zip" -> "zip"
+                else -> "bin"
+            }
+        return "$sanitized.$ext"
     }
 
     fun openAppSettings(context: Context) {
@@ -108,12 +175,13 @@ object ChatgramMediaHelper {
                 }.getOrDefault(0L).coerceAtLeast(0L)
             }
             val rawMime = resolver.getType(uri)?.take(75).orEmpty()
-            val mimeType = when {
-                rawMime.isNotBlank() -> rawMime
-                forceVideo -> "video/mp4"
-                displayName.endsWith(".mp4", true) || displayName.endsWith(".mkv", true) || displayName.endsWith(".mov", true) || displayName.endsWith(".3gp", true) -> "video/mp4"
-                else -> "application/octet-stream"
-            }
+            val inferredMime = resolveMimeType(displayName, if (forceVideo && rawMime.isBlank()) "video/mp4" else rawMime)
+            val mimeType = if (forceVideo && !inferredMime.startsWith("video/")) "video/mp4" else inferredMime
+            val finalName = ensureFileNameWithExtension(
+                fileName = displayName,
+                mimeType = mimeType,
+                fallbackBase = if (forceVideo) "video_${System.currentTimeMillis()}" else "attachment"
+            )
             val isVideo = forceVideo || mimeType.startsWith("video/")
             var durationSec = 0L
             var thumbB64 = ""
@@ -146,7 +214,7 @@ object ChatgramMediaHelper {
             }
             Result.success(
                 PickedMediaMeta(
-                    fileName = displayName,
+                    fileName = finalName,
                     mimeType = mimeType,
                     sizeBytes = sizeBytes,
                     durationSec = durationSec,
@@ -160,13 +228,102 @@ object ChatgramMediaHelper {
 
     fun openLocalFile(context: Context, file: File, mimeType: String): Result<Unit> {
         return try {
+            if (!file.exists() || file.length() <= 0L) {
+                return Result.failure(IllegalStateException("File not ready or empty."))
+            }
+            val resolved = resolveMimeType(file.name, mimeType)
+            val intentMime = if (resolved == "application/octet-stream") "*/*" else resolved
             val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
             val intent = Intent(Intent.ACTION_VIEW).apply {
-                setDataAndType(uri, mimeType.ifBlank { "*/*" })
-                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                setDataAndType(uri, intentMime)
+                clipData = ClipData.newRawUri(file.name, uri)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
             }
-            context.startActivity(Intent.createChooser(intent, "Open ${file.name}"))
+            val chooser = Intent.createChooser(intent, "Open ${file.name}").apply {
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(chooser)
             Result.success(Unit)
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    fun shareLocalFile(context: Context, file: File, mimeType: String): Result<Unit> {
+        return try {
+            if (!file.exists() || file.length() <= 0L) {
+                return Result.failure(IllegalStateException("File not ready or empty."))
+            }
+            val resolved = resolveMimeType(file.name, mimeType)
+            val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+            val intent = Intent(Intent.ACTION_SEND).apply {
+                type = resolved
+                putExtra(Intent.EXTRA_STREAM, uri)
+                clipData = ClipData.newRawUri(file.name, uri)
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            val chooser = Intent.createChooser(intent, "Share ${file.name}").apply {
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(chooser)
+            Result.success(Unit)
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    fun saveFileToDownloads(
+        context: Context,
+        sourceFile: File,
+        displayName: String,
+        mimeType: String
+    ): Result<String> {
+        return try {
+            if (!sourceFile.exists() || sourceFile.length() <= 0L) {
+                return Result.failure(IllegalStateException("Source file is missing or empty."))
+            }
+            val resolvedMime = resolveMimeType(displayName.ifBlank { sourceFile.name }, mimeType)
+            val finalName = ensureFileNameWithExtension(
+                fileName = displayName.ifBlank { sourceFile.name },
+                mimeType = resolvedMime
+            )
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                val resolver = context.contentResolver
+                val values = ContentValues().apply {
+                    put(MediaStore.Downloads.DISPLAY_NAME, finalName)
+                    put(MediaStore.Downloads.MIME_TYPE, resolvedMime)
+                    put(MediaStore.Downloads.RELATIVE_PATH, "${Environment.DIRECTORY_DOWNLOADS}/Chato")
+                    put(MediaStore.Downloads.IS_PENDING, 1)
+                }
+                val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                    ?: return Result.failure(IllegalStateException("Could not create file in Downloads."))
+                try {
+                    resolver.openOutputStream(uri)?.use { out ->
+                        FileInputStream(sourceFile).use { input ->
+                            input.copyTo(out)
+                        }
+                    } ?: throw IllegalStateException("Could not write to Downloads.")
+                    values.clear()
+                    values.put(MediaStore.Downloads.IS_PENDING, 0)
+                    resolver.update(uri, values, null, null)
+                } catch (e: Exception) {
+                    runCatching { resolver.delete(uri, null, null) }
+                    throw e
+                }
+                Result.success("Downloads/Chato/$finalName")
+            } else {
+                val dir = File(
+                    context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: context.filesDir,
+                    "Chato"
+                ).apply { mkdirs() }
+                val dest = File(dir, finalName)
+                FileInputStream(sourceFile).use { input ->
+                    FileOutputStream(dest).use { out ->
+                        input.copyTo(out)
+                    }
+                }
+                Result.success(dest.absolutePath)
+            }
         } catch (e: Exception) {
             Result.failure(e)
         }
@@ -177,6 +334,25 @@ object ChatgramMediaHelper {
         return try {
             val bytes = Base64.decode(base64, Base64.DEFAULT)
             BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    fun decodeFileToImageBitmap(file: File, maxDimension: Int = 1800): ImageBitmap? {
+        if (!file.exists() || file.length() <= 0L) return null
+        return try {
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeFile(file.absolutePath, bounds)
+            val w = bounds.outWidth
+            val h = bounds.outHeight
+            if (w <= 0 || h <= 0) return null
+            var sample = 1
+            while (max(w, h) / sample > maxDimension) {
+                sample *= 2
+            }
+            val opts = BitmapFactory.Options().apply { inSampleSize = sample }
+            BitmapFactory.decodeFile(file.absolutePath, opts)?.asImageBitmap()
         } catch (_: Exception) {
             null
         }
@@ -258,7 +434,9 @@ object ChatgramMediaHelper {
                     }
                 }
             }
-            val mimeType = resolver.getType(uri)?.take(75) ?: "application/octet-stream"
+            val rawMime = resolver.getType(uri)?.take(75).orEmpty()
+            val mimeType = resolveMimeType(displayName, rawMime)
+            val finalName = ensureFileNameWithExtension(displayName, mimeType)
             val bytes = resolver.openInputStream(uri)?.use { it.readBytes() }
                 ?: return Result.failure(IllegalStateException("Could not open selected file."))
 
@@ -266,7 +444,32 @@ object ChatgramMediaHelper {
                 return Result.failure(IllegalArgumentException("Selected file is empty."))
             }
             val base64 = Base64.encodeToString(bytes, Base64.NO_WRAP)
-            Result.success(PickedFilePayload(displayName, mimeType, base64, bytes.size))
+            Result.success(PickedFilePayload(finalName, mimeType, base64, bytes.size))
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    fun materializeBase64ToFile(
+        context: Context,
+        messageId: String,
+        fileName: String,
+        mimeType: String,
+        base64: String
+    ): Result<File> {
+        return try {
+            val bytes = Base64.decode(base64, Base64.DEFAULT)
+            if (bytes.isEmpty()) {
+                return Result.failure(IllegalStateException("Attachment data is empty."))
+            }
+            val resolvedMime = resolveMimeType(fileName, mimeType)
+            val safeName = ensureFileNameWithExtension(fileName, resolvedMime)
+            val outDir = File(context.cacheDir, "shared_docs").apply { mkdirs() }
+            val outFile = File(outDir, "${messageId.ifBlank { "doc" }}_$safeName")
+            if (!outFile.exists() || outFile.length() != bytes.size.toLong()) {
+                outFile.writeBytes(bytes)
+            }
+            Result.success(outFile)
         } catch (e: Exception) {
             Result.failure(e)
         }
@@ -278,22 +481,16 @@ object ChatgramMediaHelper {
         mimeType: String,
         base64: String
     ): Result<Unit> {
-        return try {
-            val bytes = Base64.decode(base64, Base64.DEFAULT)
-            val safeName = fileName.replace(Regex("[^a-zA-Z0-9._-]"), "_").ifBlank { "attachment.bin" }
-            val outDir = File(context.cacheDir, "shared_docs").apply { mkdirs() }
-            val outFile = File(outDir, safeName)
-            outFile.writeBytes(bytes)
-            val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", outFile)
-            val intent = Intent(Intent.ACTION_VIEW).apply {
-                setDataAndType(uri, mimeType.ifBlank { "*/*" })
-                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            }
-            context.startActivity(Intent.createChooser(intent, "Open $safeName"))
-            Result.success(Unit)
-        } catch (e: Exception) {
-            Result.failure(e)
-        }
+        return materializeBase64ToFile(
+            context = context,
+            messageId = "inline_${fileName.hashCode()}",
+            fileName = fileName,
+            mimeType = mimeType,
+            base64 = base64
+        ).fold(
+            onSuccess = { outFile -> openLocalFile(context, outFile, mimeType) },
+            onFailure = { Result.failure(it) }
+        )
     }
 }
 

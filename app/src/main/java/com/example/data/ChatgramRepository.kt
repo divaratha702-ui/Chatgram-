@@ -3,6 +3,7 @@ package com.example.data
 import android.content.Context
 import android.net.Uri
 import android.util.Base64
+import com.example.media.ChatgramMediaHelper
 import com.google.firebase.Firebase
 import com.google.firebase.Timestamp
 import com.google.firebase.auth.FirebaseAuth
@@ -1589,9 +1590,12 @@ class ChatgramRepository(
     ): Result<File> {
         val uid = auth.currentUser?.uid
             ?: return Result.failure(IllegalStateException("Not signed in"))
-        val safeName = message.fileName
-            .replace(Regex("[^a-zA-Z0-9._-]"), "_")
-            .ifBlank { if (message.messageType == "video") "video.mp4" else "attachment.bin" }
+        val resolvedMime = ChatgramMediaHelper.resolveMimeType(message.fileName, message.mimeType)
+        val safeName = ChatgramMediaHelper.ensureFileNameWithExtension(
+            fileName = message.fileName,
+            mimeType = resolvedMime,
+            fallbackBase = if (message.messageType == "video") "video" else "attachment"
+        )
         val outDir = File(context.cacheDir, "shared_docs").apply { mkdirs() }
         val outFile = File(outDir, "${message.id}_$safeName")
         if (outFile.exists() && outFile.length() > 0L && (message.fileSizeBytes <= 0L || outFile.length() == message.fileSizeBytes)) {
@@ -1602,6 +1606,9 @@ class ChatgramRepository(
             withContext(Dispatchers.IO) {
                 if (message.mediaChunkCount <= 0L && message.mediaBase64.isNotBlank() && message.messageType != "video") {
                     val bytes = Base64.decode(message.mediaBase64, Base64.DEFAULT)
+                    if (bytes.isEmpty()) {
+                        return@withContext Result.failure(IllegalStateException("Attachment data is empty."))
+                    }
                     outFile.writeBytes(bytes)
                     return@withContext Result.success(outFile)
                 }
@@ -1616,6 +1623,11 @@ class ChatgramRepository(
                 if (sortedDocs.isEmpty()) {
                     return@withContext Result.failure(IllegalStateException("Attachment data not found."))
                 }
+                if (message.mediaChunkCount > 0L && sortedDocs.size.toLong() < message.mediaChunkCount) {
+                    return@withContext Result.failure(
+                        IllegalStateException("File transfer incomplete (${sortedDocs.size}/${message.mediaChunkCount} parts). Try again.")
+                    )
+                }
                 val total = sortedDocs.size
                 val tempFile = File(outDir, "${message.id}_$safeName.part")
                 FileOutputStream(tempFile).use { fos ->
@@ -1629,13 +1641,114 @@ class ChatgramRepository(
                     }
                     fos.flush()
                 }
+                if (!tempFile.exists() || tempFile.length() <= 0L) {
+                    tempFile.delete()
+                    return@withContext Result.failure(IllegalStateException("Downloaded file is empty."))
+                }
                 if (outFile.exists()) outFile.delete()
-                tempFile.renameTo(outFile)
+                if (!tempFile.renameTo(outFile)) {
+                    tempFile.copyTo(outFile, overwrite = true)
+                    tempFile.delete()
+                }
+                if (!outFile.exists() || outFile.length() <= 0L) {
+                    return@withContext Result.failure(IllegalStateException("Could not save downloaded file."))
+                }
                 Result.success(outFile)
             }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    suspend fun forwardChunkedMessage(
+        sourceChatId: String,
+        targetRoom: ChatRoom,
+        source: ChatMessage,
+        senderName: String,
+        senderEmoji: String
+    ): Result<Unit> {
+        val uid = auth.currentUser?.uid
+            ?: return Result.failure(IllegalStateException("Not signed in"))
+        val cleanSender = senderName.trim().ifBlank { "Member" }.take(50)
+        val cleanEmoji = senderEmoji.trim().ifBlank { "💬" }.take(12)
+        val targetMsgRef = db.collection("chats").document(targetRoom.id).collection("messages").document()
+        val participants = (targetRoom.participantIds + uid).distinct().take(50)
+
+        return try {
+            val chunksSnap = db.collection("chats").document(sourceChatId)
+                .collection("messages").document(source.id)
+                .collection("chunks")
+                .whereArrayContains("participantIds", uid)
+                .get()
+                .await()
+            val sortedChunks = chunksSnap.documents.sortedBy { it.getLong("index") ?: 0L }
+            sortedChunks.forEachIndexed { idx, chunkDoc ->
+                val data = chunkDoc.getString("data").orEmpty()
+                if (data.isNotBlank()) {
+                    targetMsgRef.collection("chunks").document("c_%05d".format(idx)).set(
+                        mapOf(
+                            "index" to idx,
+                            "data" to data,
+                            "senderId" to uid,
+                            "participantIds" to participants,
+                            "createdAt" to FieldValue.serverTimestamp()
+                        )
+                    ).await()
+                }
+            }
+
+            val payload = mutableMapOf<String, Any>(
+                "chatId" to targetRoom.id,
+                "senderId" to uid,
+                "senderName" to cleanSender,
+                "senderEmoji" to cleanEmoji,
+                "text" to source.text.take(1000),
+                "messageType" to source.messageType.take(16),
+                "fileName" to source.fileName.take(120),
+                "mimeType" to source.mimeType.take(80),
+                "fileSizeBytes" to source.fileSizeBytes,
+                "mediaChunkCount" to sortedChunks.size.toLong(),
+                "mediaBase64" to source.mediaBase64.take(550_000),
+                "mediaDurationSec" to source.mediaDurationSec,
+                "forwarded" to true,
+                "edited" to false,
+                "reactions" to emptyMap<String, String>(),
+                "starredBy" to emptyList<String>(),
+                "hiddenBy" to emptyList<String>(),
+                "participantIds" to participants,
+                "createdAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            targetMsgRef.set(payload).await()
+
+            val nextUnread = targetRoom.unreadCounts.toMutableMap()
+            participants.forEach { memberId ->
+                if (memberId == uid) nextUnread[memberId] = 0L
+                else nextUnread[memberId] = ((nextUnread[memberId] ?: 0L) + 1L).coerceAtMost(999L)
+            }
+            val preview = when (source.messageType) {
+                "video" -> "🎬 Video"
+                "file" -> "📎 ${source.fileName.ifBlank { "File" }}"
+                else -> source.text
+            }.take(300)
+            db.collection("chats").document(targetRoom.id).update(
+                mapOf(
+                    "lastMessageText" to preview,
+                    "lastMessageSenderName" to cleanSender,
+                    "lastMessageSenderId" to uid,
+                    "lastMessageAt" to FieldValue.serverTimestamp(),
+                    "lastReadAtByUser.$uid" to FieldValue.serverTimestamp(),
+                    "unreadCounts" to nextUnread,
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, targetMsgRef.path)
             Result.failure(e)
         }
     }

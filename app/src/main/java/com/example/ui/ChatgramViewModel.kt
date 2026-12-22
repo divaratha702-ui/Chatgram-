@@ -827,18 +827,29 @@ class ChatgramViewModel(
         val senderEmoji = publicProfile.value?.avatarEmoji ?: "💬"
         viewModelScope.launch {
             _isBusy.value = true
-            repository.sendMessage(
-                room = targetRoom,
-                senderName = senderName,
-                senderEmoji = senderEmoji,
-                text = source.text,
-                messageType = source.messageType,
-                mediaBase64 = source.mediaBase64,
-                fileName = source.fileName,
-                mimeType = source.mimeType,
-                mediaDurationSec = source.mediaDurationSec,
-                forwarded = true
-            ).onSuccess {
+            val res = if (source.mediaChunkCount > 0L && source.chatId.isNotBlank() && source.id.isNotBlank()) {
+                repository.forwardChunkedMessage(
+                    sourceChatId = source.chatId,
+                    targetRoom = targetRoom,
+                    source = source,
+                    senderName = senderName,
+                    senderEmoji = senderEmoji
+                )
+            } else {
+                repository.sendMessage(
+                    room = targetRoom,
+                    senderName = senderName,
+                    senderEmoji = senderEmoji,
+                    text = source.text,
+                    messageType = source.messageType,
+                    mediaBase64 = source.mediaBase64,
+                    fileName = source.fileName,
+                    mimeType = source.mimeType,
+                    mediaDurationSec = source.mediaDurationSec,
+                    forwarded = true
+                )
+            }
+            res.onSuccess {
                 _events.tryEmit("Forwarded to ${resolveChatTitle(targetRoom, currentUserId)}")
             }.onFailure {
                 _events.tryEmit(it.localizedMessage ?: "Could not forward message")

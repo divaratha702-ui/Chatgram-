@@ -196,6 +196,7 @@ fun ChatDetailScreen(
     var fullscreenImageBase64 by remember { mutableStateOf<String?>(null) }
     var fullscreenViewOnceMessage by remember { mutableStateOf<ChatMessage?>(null) }
     var fullscreenVideoPayload by remember { mutableStateOf<Triple<File, String, String>?>(null) }
+    var activeFilePreviewPayload by remember { mutableStateOf<Triple<File, String, String>?>(null) }
     var pendingCameraAction by remember { mutableStateOf<String?>(null) }
     var pendingCameraCaptureUri by remember { mutableStateOf<Uri?>(null) }
     var showContactDpDialog by remember { mutableStateOf(false) }
@@ -941,24 +942,31 @@ fun ChatDetailScreen(
                                                 },
                                                 onOpenFile = {
                                                     val cid = room?.id ?: return@MessageBubbleItem
+                                                    val displayLabel = msg.fileName.ifBlank { msg.text.ifBlank { "attachment" } }
                                                     if (msg.mediaChunkCount > 0L) {
                                                         onDownloadChunkedMedia(cid, msg) { file ->
-                                                            ChatgramMediaHelper.openLocalFile(
-                                                                context = context,
-                                                                file = file,
-                                                                mimeType = msg.mimeType
-                                                            ).onFailure {
-                                                                onNotify("No app available to open ${msg.fileName}")
-                                                            }
+                                                            activeFilePreviewPayload = Triple(
+                                                                file,
+                                                                displayLabel,
+                                                                msg.mimeType
+                                                            )
                                                         }
                                                     } else {
-                                                        ChatgramMediaHelper.openFileFromBase64(
-                                                            context = context,
-                                                            fileName = msg.fileName.ifBlank { "attachment" },
-                                                            mimeType = msg.mimeType,
-                                                            base64 = msg.mediaBase64
-                                                        ).onFailure {
-                                                            onNotify("No app available to open ${msg.fileName}")
+                                                        scope.launch {
+                                                            val res = withContext(Dispatchers.IO) {
+                                                                ChatgramMediaHelper.materializeBase64ToFile(
+                                                                    context = context,
+                                                                    messageId = msg.id,
+                                                                    fileName = displayLabel,
+                                                                    mimeType = msg.mimeType,
+                                                                    base64 = msg.mediaBase64
+                                                                )
+                                                            }
+                                                            res.onSuccess { file ->
+                                                                activeFilePreviewPayload = Triple(file, displayLabel, msg.mimeType)
+                                                            }.onFailure {
+                                                                onNotify(it.localizedMessage ?: "Could not open ${msg.fileName}")
+                                                            }
                                                         }
                                                     }
                                                 }
@@ -1440,11 +1448,56 @@ fun ChatDetailScreen(
         FullScreenVideoDialog(
             videoFile = file,
             title = label,
+            onSaveToDownloads = {
+                scope.launch {
+                    val saved = withContext(Dispatchers.IO) {
+                        ChatgramMediaHelper.saveFileToDownloads(context, file, label, mime)
+                    }
+                    saved.onSuccess { path ->
+                        onNotify("Saved to $path")
+                    }.onFailure {
+                        onNotify(it.localizedMessage ?: "Could not save video")
+                    }
+                }
+            },
             onOpenExternal = {
                 ChatgramMediaHelper.openLocalFile(context, file, mime)
                     .onFailure { onNotify("No video player found for $label") }
             },
             onDismiss = { fullscreenVideoPayload = null }
+        )
+    }
+
+    activeFilePreviewPayload?.let { (file, label, mime) ->
+        InAppFileViewerDialog(
+            file = file,
+            displayName = label,
+            mimeType = mime,
+            onCopyText = { copied ->
+                clipboard.setText(AnnotatedString(copied))
+                onNotify("Copied file contents")
+            },
+            onSaveToDownloads = {
+                scope.launch {
+                    val saved = withContext(Dispatchers.IO) {
+                        ChatgramMediaHelper.saveFileToDownloads(context, file, label, mime)
+                    }
+                    saved.onSuccess { path ->
+                        onNotify("Saved to $path")
+                    }.onFailure {
+                        onNotify(it.localizedMessage ?: "Could not save file")
+                    }
+                }
+            },
+            onOpenExternal = {
+                ChatgramMediaHelper.openLocalFile(context, file, mime)
+                    .onFailure { onNotify("No app available to open $label. Use Save instead.") }
+            },
+            onShare = {
+                ChatgramMediaHelper.shareLocalFile(context, file, mime)
+                    .onFailure { onNotify("Could not share $label") }
+            },
+            onDismiss = { activeFilePreviewPayload = null }
         )
     }
 
