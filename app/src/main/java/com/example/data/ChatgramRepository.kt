@@ -881,8 +881,14 @@ class ChatgramRepository(
                 .whereArrayContains("participantIds", userId)
                 .snapshots()
                 .map { snapshot ->
-                    snapshot.toObjects(ChatRoom::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-                        .sortedByDescending { it.lastMessageAt ?: it.updatedAt ?: it.createdAt ?: Timestamp(0, 0) }
+                    val fromCache = snapshot.metadata.isFromCache
+                    snapshot.documents.mapNotNull { doc ->
+                        doc.toObject(ChatRoom::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                            ?.copy(
+                                isPendingSync = doc.metadata.hasPendingWrites(),
+                                isFromCache = fromCache
+                            )
+                    }.sortedByDescending { it.lastMessageAt ?: it.updatedAt ?: it.createdAt ?: Timestamp(0, 0) }
                 }
                 .catch { error ->
                     val firestoreError = generateSequence(error) { it.cause }
@@ -1246,16 +1252,17 @@ class ChatgramRepository(
                 .snapshots()
                 .map { snapshot ->
                     val nowMs = System.currentTimeMillis()
-                    snapshot.toObjects(ChatMessage::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
-                        .filter { msg ->
-                            val notExpired = msg.expiresAt == null || msg.expiresAt.toDate().time > nowMs
-                            val notHidden = currentUserId !in msg.hiddenBy
-                            val visibleSchedule = msg.scheduledAt == null ||
-                                msg.senderId == currentUserId ||
-                                msg.scheduledAt.toDate().time <= nowMs
-                            notExpired && notHidden && visibleSchedule
-                        }
-                        .sortedBy { it.scheduledAt ?: it.createdAt ?: Timestamp(0, 0) }
+                    snapshot.documents.mapNotNull { doc ->
+                        doc.toObject(ChatMessage::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                            ?.copy(isPendingSync = doc.metadata.hasPendingWrites())
+                    }.filter { msg ->
+                        val notExpired = msg.expiresAt == null || msg.expiresAt.toDate().time > nowMs
+                        val notHidden = currentUserId !in msg.hiddenBy
+                        val visibleSchedule = msg.scheduledAt == null ||
+                            msg.senderId == currentUserId ||
+                            msg.scheduledAt.toDate().time <= nowMs
+                        notExpired && notHidden && visibleSchedule
+                    }.sortedBy { it.scheduledAt ?: it.createdAt ?: Timestamp(0, 0) }
                 }
                 .catch { error ->
                     val firestoreError = generateSequence(error) { it.cause }
@@ -1358,6 +1365,24 @@ class ChatgramRepository(
         }
     }
 
+    suspend fun markChatAsDelivered(chatId: String) {
+        val uid = auth.currentUser?.uid ?: return
+        if (chatId.isBlank()) return
+        val chatRef = db.collection("chats").document(chatId)
+        try {
+            chatRef.update(
+                mapOf(
+                    "lastDeliveredAtByUser.$uid" to FieldValue.serverTimestamp(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            // Best-effort delivery receipt
+        }
+    }
+
     suspend fun markChatAsRead(chatId: String) {
         val uid = auth.currentUser?.uid ?: return
         if (chatId.isBlank()) return
@@ -1365,6 +1390,7 @@ class ChatgramRepository(
         try {
             chatRef.update(
                 mapOf(
+                    "lastDeliveredAtByUser.$uid" to FieldValue.serverTimestamp(),
                     "lastReadAtByUser.$uid" to FieldValue.serverTimestamp(),
                     "unreadCounts.$uid" to 0L,
                     "updatedAt" to FieldValue.serverTimestamp()
@@ -1505,6 +1531,7 @@ class ChatgramRepository(
                         "lastMessageSenderName" to cleanSender,
                         "lastMessageSenderId" to uid,
                         "lastMessageAt" to FieldValue.serverTimestamp(),
+                        "lastDeliveredAtByUser.$uid" to FieldValue.serverTimestamp(),
                         "lastReadAtByUser.$uid" to FieldValue.serverTimestamp(),
                         "unreadCounts" to nextUnread,
                         "typingMap.$uid" to FieldValue.delete(),
@@ -1682,6 +1709,7 @@ class ChatgramRepository(
                     "lastMessageSenderName" to cleanSender,
                     "lastMessageSenderId" to uid,
                     "lastMessageAt" to FieldValue.serverTimestamp(),
+                    "lastDeliveredAtByUser.$uid" to FieldValue.serverTimestamp(),
                     "lastReadAtByUser.$uid" to FieldValue.serverTimestamp(),
                     "unreadCounts" to nextUnread,
                     "typingMap.$uid" to FieldValue.delete(),
@@ -1854,6 +1882,7 @@ class ChatgramRepository(
                     "lastMessageSenderName" to cleanSender,
                     "lastMessageSenderId" to uid,
                     "lastMessageAt" to FieldValue.serverTimestamp(),
+                    "lastDeliveredAtByUser.$uid" to FieldValue.serverTimestamp(),
                     "lastReadAtByUser.$uid" to FieldValue.serverTimestamp(),
                     "unreadCounts" to nextUnread,
                     "updatedAt" to FieldValue.serverTimestamp()

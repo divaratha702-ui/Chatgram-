@@ -70,6 +70,12 @@ import com.example.media.ChatgramMediaHelper
 import java.text.SimpleDateFormat
 import java.util.Locale
 
+enum class MessageTickState {
+    SENT_SINGLE,
+    DELIVERED_DOUBLE,
+    READ_BLUE
+}
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun MessageBubbleItem(
@@ -77,7 +83,7 @@ fun MessageBubbleItem(
     currentUserId: String,
     isMine: Boolean,
     isGroup: Boolean,
-    isReadByPeers: Boolean,
+    tickState: MessageTickState,
     isPlayingVoice: Boolean,
     showActions: Boolean,
     onSelectToggle: () -> Unit,
@@ -719,11 +725,27 @@ fun MessageBubbleItem(
                         }
                     )
                     if (isMine && !isPendingScheduled) {
+                        val (tickIcon, tickDesc, tickTint) = when (tickState) {
+                            MessageTickState.SENT_SINGLE -> Triple(
+                                Icons.Filled.Done,
+                                "Sent",
+                                MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.72f)
+                            )
+                            MessageTickState.DELIVERED_DOUBLE -> Triple(
+                                Icons.Filled.DoneAll,
+                                "Delivered",
+                                MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.78f)
+                            )
+                            MessageTickState.READ_BLUE -> Triple(
+                                Icons.Filled.DoneAll,
+                                "Read",
+                                Color(0xFF38BDF8)
+                            )
+                        }
                         Icon(
-                            imageVector = if (isReadByPeers) Icons.Filled.DoneAll else Icons.Filled.Done,
-                            contentDescription = if (isReadByPeers) "Read" else "Delivered",
-                            tint = if (isReadByPeers) Color(0xFF38BDF8)
-                            else MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.72f),
+                            imageVector = tickIcon,
+                            contentDescription = tickDesc,
+                            tint = tickTint,
                             modifier = Modifier.size(15.dp)
                         )
                     }

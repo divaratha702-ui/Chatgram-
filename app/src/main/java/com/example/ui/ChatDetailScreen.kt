@@ -196,6 +196,7 @@ fun ChatDetailScreen(
     var showSearchBar by remember { mutableStateOf(false) }
     var messageSearchQuery by remember { mutableStateOf("") }
     var fullscreenImageBase64 by remember { mutableStateOf<String?>(null) }
+    var fullscreenImageIsDp by remember { mutableStateOf(false) }
     var fullscreenViewOnceMessage by remember { mutableStateOf<ChatMessage?>(null) }
     var fullscreenVideoPayload by remember { mutableStateOf<Triple<File, String, String>?>(null) }
     var activeFilePreviewPayload by remember { mutableStateOf<Triple<File, String, String>?>(null) }
@@ -522,7 +523,10 @@ fun ChatDetailScreen(
                             .clip(RoundedCornerShape(12.dp))
                             .clickable(enabled = room != null) {
                                 when {
-                                    dpImage.isNotBlank() -> fullscreenImageBase64 = dpImage
+                                    dpImage.isNotBlank() -> {
+                                        fullscreenImageIsDp = true
+                                        fullscreenImageBase64 = dpImage
+                                    }
                                     room?.roomType == "group" -> onOpenGroupMembers()
                                     else -> showContactDpDialog = true
                                 }
@@ -777,13 +781,24 @@ fun ChatDetailScreen(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(12.dp)
                                 ) {
-                                    ChatgramAvatar(
-                                        emoji = peerProfile?.avatarEmoji?.ifBlank { "💬" } ?: "💬",
-                                        accentIndex = peerProfile?.accentIndex ?: 0L,
-                                        size = 48.dp,
-                                        hasRing = true,
-                                        imageBase64 = peerProfile?.avatarImageBase64.orEmpty()
-                                    )
+                                    Box(
+                                        modifier = Modifier.clickable(
+                                            enabled = !peerProfile?.avatarImageBase64.isNullOrBlank()
+                                        ) {
+                                            peerProfile?.avatarImageBase64?.takeIf { it.isNotBlank() }?.let { b64 ->
+                                                fullscreenImageIsDp = true
+                                                fullscreenImageBase64 = b64
+                                            }
+                                        }
+                                    ) {
+                                        ChatgramAvatar(
+                                            emoji = peerProfile?.avatarEmoji?.ifBlank { "💬" } ?: "💬",
+                                            accentIndex = peerProfile?.accentIndex ?: 0L,
+                                            size = 48.dp,
+                                            hasRing = true,
+                                            imageBase64 = peerProfile?.avatarImageBase64.orEmpty()
+                                        )
+                                    }
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(
                                             text = "Message Request from ${peerProfile?.displayName ?: title}",
@@ -936,15 +951,18 @@ fun ChatDetailScreen(
                                             val showActions = selectedMessageId == msg.id
                                             val msgCreated = msg.createdAt
                                             val peers = room?.participantIds?.filter { it != currentUserId }.orEmpty()
-                                            val isReadByPeers = if (!isMine || msgCreated == null) {
-                                                false
-                                            } else if (peers.isEmpty()) {
-                                                true
-                                            } else {
+                                            val tickState = when {
+                                                !isMine || msgCreated == null || msg.isPendingSync -> MessageTickState.SENT_SINGLE
+                                                peers.isEmpty() -> MessageTickState.READ_BLUE
                                                 peers.any { pid ->
                                                     val peerRead = room?.lastReadAtByUser?.get(pid)
                                                     peerRead != null && peerRead >= msgCreated
-                                                }
+                                                } -> MessageTickState.READ_BLUE
+                                                peers.any { pid ->
+                                                    val peerDelivered = room?.lastDeliveredAtByUser?.get(pid)
+                                                    peerDelivered != null && peerDelivered >= msgCreated
+                                                } -> MessageTickState.DELIVERED_DOUBLE
+                                                else -> MessageTickState.SENT_SINGLE
                                             }
 
                                             MessageBubbleItem(
@@ -952,7 +970,7 @@ fun ChatDetailScreen(
                                                 currentUserId = currentUserId,
                                                 isMine = isMine,
                                                 isGroup = room?.roomType == "group",
-                                                isReadByPeers = isReadByPeers,
+                                                tickState = tickState,
                                                 isPlayingVoice = playingVoiceId == msg.id,
                                                 showActions = showActions,
                                                 onSelectToggle = {
@@ -997,7 +1015,10 @@ fun ChatDetailScreen(
                                                     room?.id?.let { onDeleteMessageForMe(it, msg) }
                                                     selectedMessageId = null
                                                 },
-                                                onOpenImage = { b64 -> fullscreenImageBase64 = b64 },
+                                                onOpenImage = { b64 ->
+                                                    fullscreenImageIsDp = false
+                                                    fullscreenImageBase64 = b64
+                                                },
                                                 onOpenViewOnce = { viewOnceMsg ->
                                                     fullscreenViewOnceMessage = viewOnceMsg
                                                     room?.id?.let { onMarkViewOnceViewed(it, viewOnceMsg) }
@@ -1573,7 +1594,12 @@ fun ChatDetailScreen(
     fullscreenImageBase64?.let { b64 ->
         FullScreenImageDialog(
             base64 = b64,
-            onDismiss = { fullscreenImageBase64 = null }
+            subtitle = if (fullscreenImageIsDp) "$title · Profile Photo" else "",
+            protectScreenshot = fullscreenImageIsDp,
+            onDismiss = {
+                fullscreenImageBase64 = null
+                fullscreenImageIsDp = false
+            }
         )
     }
 
@@ -1581,6 +1607,7 @@ fun ChatDetailScreen(
         FullScreenImageDialog(
             base64 = viewOnceMsg.mediaBase64,
             subtitle = "1️⃣ View-Once Photo",
+            protectScreenshot = true,
             onDismiss = { fullscreenViewOnceMessage = null }
         )
     }
@@ -1798,6 +1825,7 @@ fun ChatDetailScreen(
             onDismissRequest = { showContactDpDialog = false },
             title = { Text(title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
             text = {
+                ProtectScreenCaptureEffect(enabled = true)
                 Column(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalAlignment = Alignment.CenterHorizontally,
@@ -1830,6 +1858,28 @@ fun ChatDetailScreen(
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(50),
+                        color = MaterialTheme.colorScheme.surfaceVariant
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Lock,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(13.dp)
+                            )
+                            Text(
+                                text = "Screenshots blocked",
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                     }
                 }
             },

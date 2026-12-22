@@ -343,6 +343,24 @@ class ChatgramViewModel(
                     _events.tryEmit(error.localizedMessage ?: "Failed to initialize Chatgram")
                 }
         }
+        viewModelScope.launch {
+            chatsState.collect { state ->
+                val rooms = (state as? UiState.Success)?.data ?: return@collect
+                rooms.forEach { room ->
+                    val lastAt = room.lastMessageAt
+                    val myDelivered = room.lastDeliveredAtByUser[currentUserId]
+                    if (!room.isFromCache &&
+                        room.id.isNotBlank() &&
+                        room.lastMessageSenderId.isNotBlank() &&
+                        room.lastMessageSenderId != currentUserId &&
+                        lastAt != null &&
+                        (myDelivered == null || myDelivered < lastAt)
+                    ) {
+                        repository.markChatAsDelivered(room.id)
+                    }
+                }
+            }
+        }
     }
 
     fun emitMessage(msg: String) {

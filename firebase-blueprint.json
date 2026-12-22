@@ -105,6 +105,7 @@
         "lastMessageSenderId": { "type": "string", "description": "UID of the latest message sender." },
         "lastMessageAt": { "type": "string", "format": "date-time", "description": "Server timestamp of latest message." },
         "typingMap": { "type": "object", "description": "Map of UID to Name|epochMillis for live typing." },
+        "lastDeliveredAtByUser": { "type": "object", "description": "Map of UID to server timestamp of last delivered message." },
         "lastReadAtByUser": { "type": "object", "description": "Map of UID to server timestamp of last read." },
         "unreadCounts": { "type": "object", "description": "Map of UID to unread message count." },
         "disappearingHours": { "type": "integer", "description": "0 = off, 24 = 24h, 168 = 7d auto-expire timer." },

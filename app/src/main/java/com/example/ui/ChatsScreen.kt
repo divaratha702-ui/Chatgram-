@@ -37,6 +37,8 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.DeleteSweep
+import androidx.compose.material.icons.filled.Done
+import androidx.compose.material.icons.filled.DoneAll
 import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.LockOpen
@@ -135,6 +137,7 @@ fun ChatsScreen(
     var confirmDeleteAll by remember { mutableStateOf(false) }
     var roomPendingDelete by remember { mutableStateOf<ChatRoom?>(null) }
     var dismissedAnnouncementId by remember { mutableStateOf<String?>(null) }
+    var previewDpPayload by remember { mutableStateOf<Pair<String, String>?>(null) }
 
     val cleanIdCandidate = searchQuery.trim().removePrefix("@").lowercase()
     val looksLikeHandleSearch = cleanIdCandidate.matches(Regex("^[a-z0-9_]{3,24}$"))
@@ -502,14 +505,20 @@ fun ChatsScreen(
                                 modifier = Modifier.padding(12.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                ChatgramAvatar(
-                                    emoji = profile.avatarEmoji,
-                                    accentIndex = profile.accentIndex,
-                                    size = 44.dp,
-                                    hasRing = true,
-                                    showOnlineDot = presence.isLiveOnline,
-                                    imageBase64 = profile.avatarImageBase64
-                                )
+                                Box(
+                                    modifier = Modifier.clickable(enabled = profile.avatarImageBase64.isNotBlank()) {
+                                        previewDpPayload = profile.displayName to profile.avatarImageBase64
+                                    }
+                                ) {
+                                    ChatgramAvatar(
+                                        emoji = profile.avatarEmoji,
+                                        accentIndex = profile.accentIndex,
+                                        size = 44.dp,
+                                        hasRing = true,
+                                        showOnlineDot = presence.isLiveOnline,
+                                        imageBase64 = profile.avatarImageBase64
+                                    )
+                                }
                                 Spacer(modifier = Modifier.width(12.dp))
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
@@ -725,6 +734,9 @@ fun ChatsScreen(
                                                 currentUserId = currentUserId,
                                                 senderProfile = senderProfile,
                                                 onInspect = { onOpenChat(reqRoom.id) },
+                                                onPreviewDp = { name, b64 ->
+                                                    previewDpPayload = name to b64
+                                                },
                                                 onAccept = { onRespondChatRequest(reqRoom, true) },
                                                 onDecline = { onRespondChatRequest(reqRoom, false) }
                                             )
@@ -894,6 +906,15 @@ fun ChatsScreen(
                     Text("Cancel")
                 }
             }
+        )
+    }
+
+    previewDpPayload?.let { (dpName, dpBase64) ->
+        FullScreenImageDialog(
+            base64 = dpBase64,
+            subtitle = "$dpName · Profile Photo",
+            protectScreenshot = true,
+            onDismiss = { previewDpPayload = null }
         )
     }
 }
@@ -1069,22 +1090,68 @@ private fun ChatRoomCard(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Text(
-                        text = when {
-                            someoneTyping -> "typing…"
-                            room.lastMessageSenderName.isNotBlank() && room.roomType == "group" ->
-                                "${room.lastMessageSenderName}: ${room.lastMessageText}"
-                            else -> room.lastMessageText.ifBlank { "No messages yet" }
-                        },
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = when {
-                            someoneTyping -> MaterialTheme.colorScheme.primary
-                            else -> MaterialTheme.colorScheme.onSurfaceVariant
-                        },
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f)
-                    )
+                    Row(
+                        modifier = Modifier.weight(1f),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        if (!someoneTyping && room.lastMessageSenderId == currentUserId && room.lastMessageText.isNotBlank()) {
+                            val peers = room.participantIds.filter { it != currentUserId }
+                            val lastMsgAt = room.lastMessageAt
+                            val roomTickState = when {
+                                room.isPendingSync || lastMsgAt == null -> MessageTickState.SENT_SINGLE
+                                peers.isEmpty() -> MessageTickState.READ_BLUE
+                                peers.any { pid ->
+                                    val peerRead = room.lastReadAtByUser[pid]
+                                    peerRead != null && peerRead >= lastMsgAt
+                                } -> MessageTickState.READ_BLUE
+                                peers.any { pid ->
+                                    val peerDelivered = room.lastDeliveredAtByUser[pid]
+                                    peerDelivered != null && peerDelivered >= lastMsgAt
+                                } -> MessageTickState.DELIVERED_DOUBLE
+                                else -> MessageTickState.SENT_SINGLE
+                            }
+                            val (tickIcon, tickDesc, tickTint) = when (roomTickState) {
+                                MessageTickState.SENT_SINGLE -> Triple(
+                                    Icons.Filled.Done,
+                                    "Sent",
+                                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.78f)
+                                )
+                                MessageTickState.DELIVERED_DOUBLE -> Triple(
+                                    Icons.Filled.DoneAll,
+                                    "Delivered",
+                                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f)
+                                )
+                                MessageTickState.READ_BLUE -> Triple(
+                                    Icons.Filled.DoneAll,
+                                    "Read",
+                                    Color(0xFF38BDF8)
+                                )
+                            }
+                            Icon(
+                                imageVector = tickIcon,
+                                contentDescription = tickDesc,
+                                tint = tickTint,
+                                modifier = Modifier.size(15.dp)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                        }
+                        Text(
+                            text = when {
+                                someoneTyping -> "typing…"
+                                room.lastMessageSenderName.isNotBlank() && room.roomType == "group" ->
+                                    "${room.lastMessageSenderName}: ${room.lastMessageText}"
+                                else -> room.lastMessageText.ifBlank { "No messages yet" }
+                            },
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = when {
+                                someoneTyping -> MaterialTheme.colorScheme.primary
+                                else -> MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
                     if (unreadCount > 0L) {
                         Spacer(modifier = Modifier.width(8.dp))
                         Surface(
@@ -1194,6 +1261,7 @@ private fun MessageRequestCard(
     currentUserId: String,
     senderProfile: PublicProfile?,
     onInspect: () -> Unit,
+    onPreviewDp: (String, String) -> Unit,
     onAccept: () -> Unit,
     onDecline: () -> Unit
 ) {
@@ -1222,13 +1290,23 @@ private fun MessageRequestCard(
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                ChatgramAvatar(
-                    emoji = senderProfile?.avatarEmoji?.ifBlank { "💬" } ?: "💬",
-                    accentIndex = accent,
-                    size = 48.dp,
-                    hasRing = true,
-                    imageBase64 = senderProfile?.avatarImageBase64.orEmpty()
-                )
+                Box(
+                    modifier = Modifier.clickable(
+                        enabled = !senderProfile?.avatarImageBase64.isNullOrBlank()
+                    ) {
+                        senderProfile?.avatarImageBase64?.takeIf { it.isNotBlank() }?.let { b64 ->
+                            onPreviewDp(displayName, b64)
+                        }
+                    }
+                ) {
+                    ChatgramAvatar(
+                        emoji = senderProfile?.avatarEmoji?.ifBlank { "💬" } ?: "💬",
+                        accentIndex = accent,
+                        size = 48.dp,
+                        hasRing = true,
+                        imageBase64 = senderProfile?.avatarImageBase64.orEmpty()
+                    )
+                }
                 Spacer(modifier = Modifier.width(12.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Row(

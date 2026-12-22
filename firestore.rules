@@ -108,6 +108,7 @@ service cloud.firestore {
              data.lastMessageSenderName is string && data.lastMessageSenderName.size() <= 50 &&
              (!('lastMessageSenderId' in data) || (data.lastMessageSenderId is string && data.lastMessageSenderId.size() <= 128)) &&
              (!('typingMap' in data) || (data.typingMap is map && data.typingMap.size() <= 50)) &&
+             (!('lastDeliveredAtByUser' in data) || (data.lastDeliveredAtByUser is map && data.lastDeliveredAtByUser.size() <= 50)) &&
              (!('lastReadAtByUser' in data) || (data.lastReadAtByUser is map && data.lastReadAtByUser.size() <= 50)) &&
              (!('unreadCounts' in data) || (data.unreadCounts is map && data.unreadCounts.size() <= 50)) &&
              (!('disappearingHours' in data) || (data.disappearingHours is int && data.disappearingHours in [0, 24, 168])) &&
@@ -390,7 +391,7 @@ service cloud.firestore {
                          'title', 'roomType', 'createdBy', 'participantIds', 'participantNames',
                          'participantHandles', 'joinableByCode', 'inviteCode', 'subtitle',
                          'lastMessageText', 'lastMessageSenderName', 'lastMessageSenderId', 'lastMessageAt',
-                         'typingMap', 'lastReadAtByUser', 'unreadCounts', 'disappearingHours',
+                         'typingMap', 'lastDeliveredAtByUser', 'lastReadAtByUser', 'unreadCounts', 'disappearingHours',
                          'requestStatus', 'requestSenderId', 'requestRecipientId',
                          'createdAt', 'updatedAt'
                        ]);
@@ -411,7 +412,7 @@ service cloud.firestore {
                            incoming().title == existing().title &&
                            incoming().diff(existing()).affectedKeys().hasOnly([
                              'lastMessageText', 'lastMessageSenderName', 'lastMessageSenderId', 'lastMessageAt',
-                             'typingMap', 'lastReadAtByUser', 'unreadCounts', 'disappearingHours', 'updatedAt'
+                             'typingMap', 'lastDeliveredAtByUser', 'lastReadAtByUser', 'unreadCounts', 'disappearingHours', 'updatedAt'
                            ])
                          ) ||
                          (
@@ -425,7 +426,7 @@ service cloud.firestore {
                            incoming().title == existing().title &&
                            incoming().diff(existing()).affectedKeys().hasOnly([
                              'requestStatus', 'lastMessageText', 'lastMessageSenderName',
-                             'lastMessageSenderId', 'lastMessageAt', 'unreadCounts', 'updatedAt'
+                             'lastMessageSenderId', 'lastMessageAt', 'lastDeliveredAtByUser', 'unreadCounts', 'updatedAt'
                            ])
                          ) ||
                          (

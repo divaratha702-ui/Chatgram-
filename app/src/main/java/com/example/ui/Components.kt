@@ -7,6 +7,7 @@ import android.util.Base64
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -14,6 +15,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -407,13 +409,15 @@ fun WallpaperPickerSheet(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-    var dimSliderValue by remember {
+
+    var draftPreset by remember(currentState.preset) { mutableStateOf(currentState.preset) }
+    var draftCustomBase64 by remember(currentState.customImageBase64) {
+        mutableStateOf(currentState.customImageBase64)
+    }
+    var dimSliderValue by remember(currentState.customImageBase64, currentState.preset, currentState.dimPercent) {
         mutableFloatStateOf(currentState.dimPercent.toFloat().coerceIn(0f, 85f))
     }
-    LaunchedEffect(currentState.customImageBase64, currentState.preset) {
-        dimSliderValue = currentState.dimPercent.toFloat().coerceIn(0f, 85f)
-    }
+    var selectedCategory by remember { mutableStateOf("All") }
     var isProcessingPhoto by remember { mutableStateOf(false) }
     var previewTarget by remember { mutableStateOf<WallpaperPreviewTarget?>(null) }
 
@@ -428,7 +432,7 @@ fun WallpaperPickerSheet(
                 }
                 isProcessingPhoto = false
                 res.onSuccess { bmp ->
-                    val defaultDim = if (currentState.customImageBase64.isNotBlank()) {
+                    val defaultDim = if (draftCustomBase64.isNotBlank()) {
                         dimSliderValue.toLong().coerceIn(0L, 85L)
                     } else {
                         20L
@@ -441,67 +445,393 @@ fun WallpaperPickerSheet(
         }
     }
 
-    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = sheetState) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .navigationBarsPadding()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp, vertical = 12.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
-        ) {
-            Text("Chat Wallpaper", style = MaterialTheme.typography.headlineSmall)
-            Text(
-                text = "Preview framing, brightness & dimming before setting for this chat",
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
+    val darkPresets = remember {
+        setOf(
+            ChatWallpaper.OBSIDIAN,
+            ChatWallpaper.MIDNIGHT_TEAL,
+            ChatWallpaper.EMERALD_MATRIX,
+            ChatWallpaper.STARRY_INDIGO
+        )
+    }
+    val visiblePresets = remember(selectedCategory) {
+        when (selectedCategory) {
+            "Dark" -> ChatWallpaper.entries.filter { it in darkPresets }
+            "Vibrant" -> ChatWallpaper.entries.filter { it !in darkPresets }
+            else -> ChatWallpaper.entries.toList()
+        }
+    }
+    val previewState = ActiveChatWallpaperState(
+        preset = draftPreset,
+        customImageBase64 = draftCustomBase64,
+        dimPercent = dimSliderValue.roundToInt().toLong().coerceIn(0L, 85L)
+    )
 
-            Surface(
-                shape = RoundedCornerShape(18.dp),
-                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(
-                    modifier = Modifier.padding(14.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(
+            usePlatformDefaultWidth = false,
+            decorFitsSystemWindows = false
+        )
+    ) {
+        Surface(
+            color = MaterialTheme.colorScheme.background,
+            modifier = Modifier.fillMaxSize()
+        ) {
+            Column(modifier = Modifier.fillMaxSize()) {
+                // Top Bar
+                Surface(
+                    color = MaterialTheme.colorScheme.surface,
+                    tonalElevation = 2.dp,
+                    modifier = Modifier.fillMaxWidth()
                 ) {
                     Row(
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp),
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .statusBarsPadding()
+                            .padding(horizontal = 6.dp, vertical = 8.dp)
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .size(54.dp)
-                                .clip(RoundedCornerShape(12.dp))
-                                .border(1.5.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(12.dp))
-                                .clipToBounds()
+                        IconButton(
+                            onClick = onDismiss,
+                            modifier = Modifier.testTag("wallpaper_studio_back")
                         ) {
-                            ChatWallpaperBackdrop(
-                                wallpaperState = currentState.copy(
-                                    dimPercent = dimSliderValue.toLong().coerceIn(0L, 85L)
-                                )
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                contentDescription = "Close wallpaper studio"
                             )
                         }
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = if (currentState.customImageBase64.isNotBlank()) "Custom Photo Wallpaper"
-                                else "Preset · ${currentState.preset.label}",
-                                style = MaterialTheme.typography.titleSmall,
+                                text = "Custom Wallpaper",
+                                style = MaterialTheme.typography.titleMedium,
                                 fontWeight = FontWeight.Bold
                             )
                             Text(
-                                text = "Choose a gallery photo to crop, adjust brightness & preview",
-                                style = MaterialTheme.typography.bodySmall,
+                                text = if (draftCustomBase64.isNotBlank()) "Custom Photo · Preview & Dim"
+                                else "Theme · ${draftPreset.label}",
+                                style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        TextButton(
+                            onClick = {
+                                draftPreset = ChatWallpaper.OBSIDIAN
+                                draftCustomBase64 = ""
+                                dimSliderValue = 0f
+                                onSetCustomPhoto("", 0L)
+                            },
+                            modifier = Modifier.testTag("remove_custom_wallpaper_button")
+                        ) {
+                            Text("Reset")
+                        }
+                    }
+                }
+
+                // Scrollable Body: Live Phone Mockup + Dimming + Gallery/Theme Pickers
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(14.dp),
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState())
+                        .padding(horizontal = 18.dp, vertical = 14.dp)
+                ) {
+                    // WhatsApp-style Centered Phone Preview Frame
+                    Surface(
+                        shape = RoundedCornerShape(24.dp),
+                        tonalElevation = 6.dp,
+                        shadowElevation = 8.dp,
+                        border = BorderStroke(
+                            2.dp,
+                            MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.7f)
+                        ),
+                        modifier = Modifier
+                            .widthIn(max = 264.dp)
+                            .fillMaxWidth(0.74f)
+                            .height(332.dp)
+                            .clickable {
+                                if (draftCustomBase64.isNotBlank()) {
+                                    val bytes = runCatching {
+                                        Base64.decode(draftCustomBase64, Base64.DEFAULT)
+                                    }.getOrNull()
+                                    val bmp = bytes?.let { BitmapFactory.decodeByteArray(it, 0, it.size) }
+                                    if (bmp != null) {
+                                        previewTarget = WallpaperPreviewTarget.Photo(
+                                            bmp,
+                                            dimSliderValue.roundToInt().toLong().coerceIn(0L, 85L)
+                                        )
+                                    }
+                                } else {
+                                    previewTarget = WallpaperPreviewTarget.Preset(
+                                        draftPreset,
+                                        dimSliderValue.roundToInt().toLong().coerceIn(0L, 85L)
+                                    )
+                                }
+                            }
+                    ) {
+                        Column(modifier = Modifier.fillMaxSize()) {
+                            // Mini Chat Header
+                            Surface(
+                                color = MaterialTheme.colorScheme.surface,
+                                tonalElevation = 2.dp,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(24.dp)
+                                            .clip(CircleShape)
+                                            .background(MaterialTheme.colorScheme.primary),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text("C", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                    }
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = "Chato",
+                                            style = MaterialTheme.typography.labelMedium,
+                                            fontWeight = FontWeight.Bold
+                                        )
+                                        Text(
+                                            text = "online",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            fontSize = 9.sp,
+                                            color = OnlineGreen
+                                        )
+                                    }
+                                }
+                            }
+
+                            // Wallpaper Message Viewport (strictly clipped between header & input bar)
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .fillMaxWidth()
+                                    .clipToBounds()
+                            ) {
+                                ChatWallpaperBackdrop(wallpaperState = previewState)
+                                Column(
+                                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .padding(horizontal = 10.dp, vertical = 10.dp)
+                                ) {
+                                    Box(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Surface(
+                                            shape = RoundedCornerShape(50),
+                                            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.82f)
+                                        ) {
+                                            Text(
+                                                text = "Today",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontSize = 9.sp,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.padding(horizontal = 9.dp, vertical = 2.dp)
+                                            )
+                                        }
+                                    }
+
+                                    // Incoming bubble
+                                    Box(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        contentAlignment = Alignment.CenterStart
+                                    ) {
+                                        Surface(
+                                            shape = RoundedCornerShape(
+                                                topStart = 4.dp,
+                                                topEnd = 14.dp,
+                                                bottomStart = 14.dp,
+                                                bottomEnd = 14.dp
+                                            ),
+                                            color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
+                                            modifier = Modifier.widthIn(max = 175.dp)
+                                        ) {
+                                            Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)) {
+                                                Text(
+                                                    text = "Look at this chat theme!",
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    fontSize = 11.sp
+                                                )
+                                                Text(
+                                                    text = "10:24 AM",
+                                                    fontSize = 8.sp,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                    modifier = Modifier.align(Alignment.End)
+                                                )
+                                            }
+                                        }
+                                    }
+
+                                    // Outgoing bubble
+                                    Box(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        contentAlignment = Alignment.CenterEnd
+                                    ) {
+                                        Surface(
+                                            shape = RoundedCornerShape(
+                                                topStart = 14.dp,
+                                                topEnd = 4.dp,
+                                                bottomStart = 14.dp,
+                                                bottomEnd = 14.dp
+                                            ),
+                                            color = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.widthIn(max = 185.dp)
+                                        ) {
+                                            Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)) {
+                                                Text(
+                                                    text = "Clean, crisp & easy to read ✨",
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    fontSize = 11.sp,
+                                                    color = MaterialTheme.colorScheme.onPrimary
+                                                )
+                                                Text(
+                                                    text = "10:25 AM ✓✓",
+                                                    fontSize = 8.sp,
+                                                    color = Color(0xFFBAE6FD),
+                                                    modifier = Modifier.align(Alignment.End)
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+
+                                if (draftCustomBase64.isNotBlank()) {
+                                    Surface(
+                                        shape = RoundedCornerShape(50),
+                                        color = Color.Black.copy(alpha = 0.62f),
+                                        modifier = Modifier
+                                            .align(Alignment.BottomCenter)
+                                            .padding(bottom = 8.dp)
+                                            .testTag("adjust_custom_wallpaper_button")
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Filled.Tune,
+                                                contentDescription = null,
+                                                tint = Color.White,
+                                                modifier = Modifier.size(12.dp)
+                                            )
+                                            Text(
+                                                text = "Tap preview to crop & brighten",
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontSize = 9.sp,
+                                                color = Color.White
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
+                            // Mini Bottom Composer Bar
+                            Surface(
+                                color = MaterialTheme.colorScheme.surface,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                    modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp)
+                                ) {
+                                    Surface(
+                                        shape = RoundedCornerShape(50),
+                                        color = MaterialTheme.colorScheme.surfaceVariant,
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .height(22.dp)
+                                    ) {
+                                        Box(
+                                            contentAlignment = Alignment.CenterStart,
+                                            modifier = Modifier.padding(horizontal = 10.dp)
+                                        ) {
+                                            Text(
+                                                text = "Message…",
+                                                fontSize = 9.sp,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                    }
+                                    Box(
+                                        modifier = Modifier
+                                            .size(22.dp)
+                                            .clip(CircleShape)
+                                            .background(MaterialTheme.colorScheme.primary)
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    // WhatsApp-style Dimming Slider directly under phone preview
+                    Surface(
+                        shape = RoundedCornerShape(18.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(2.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.BrightnessMedium,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Text(
+                                        text = "Wallpaper Dimming",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                }
+                                Text(
+                                    text = "${dimSliderValue.roundToInt()}%",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                            Slider(
+                                value = dimSliderValue,
+                                onValueChange = { dimSliderValue = it },
+                                onValueChangeFinished = {
+                                    val dim = dimSliderValue.roundToInt().toLong().coerceIn(0L, 85L)
+                                    if (draftCustomBase64 == currentState.customImageBase64 && draftPreset == currentState.preset) {
+                                        onUpdateDimPercent(dim)
+                                    }
+                                },
+                                valueRange = 0f..85f
                             )
                         }
                     }
 
+                    // Source & Category Actions ("My Photos" + Dark/Vibrant filter pills)
                     Row(
+                        verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState())
                     ) {
                         Button(
                             onClick = {
@@ -510,8 +840,8 @@ fun WallpaperPickerSheet(
                                 )
                             },
                             enabled = !isProcessingPhoto,
+                            shape = RoundedCornerShape(50),
                             modifier = Modifier
-                                .weight(1f)
                                 .height(48.dp)
                                 .testTag("pick_custom_wallpaper_button")
                         ) {
@@ -519,118 +849,142 @@ fun WallpaperPickerSheet(
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(if (isProcessingPhoto) "Loading…" else "My Photos")
                         }
-                        if (currentState.customImageBase64.isNotBlank()) {
-                            OutlinedButton(
-                                onClick = {
-                                    val bytes = runCatching {
-                                        Base64.decode(currentState.customImageBase64, Base64.DEFAULT)
-                                    }.getOrNull()
-                                    val bmp = bytes?.let { BitmapFactory.decodeByteArray(it, 0, it.size) }
-                                    if (bmp != null) {
-                                        previewTarget = WallpaperPreviewTarget.Photo(
-                                            bmp,
-                                            dimSliderValue.toLong().coerceIn(0L, 85L)
-                                        )
-                                    } else {
-                                        onNotify("Pick a new photo to re-adjust")
-                                    }
-                                },
-                                modifier = Modifier
-                                    .height(48.dp)
-                                    .testTag("adjust_custom_wallpaper_button")
-                            ) {
-                                Icon(Icons.Filled.Tune, contentDescription = null, modifier = Modifier.size(18.dp))
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text("Adjust")
-                            }
-                            OutlinedButton(
-                                onClick = {
-                                    dimSliderValue = 0f
-                                    onSetCustomPhoto("", 0L)
-                                },
-                                modifier = Modifier
-                                    .height(48.dp)
-                                    .testTag("remove_custom_wallpaper_button")
-                            ) {
-                                Text("Reset")
-                            }
+                        listOf("All", "Dark", "Vibrant").forEach { cat ->
+                            FilterChip(
+                                selected = selectedCategory == cat,
+                                onClick = { selectedCategory = cat },
+                                shape = RoundedCornerShape(50),
+                                label = { Text(cat) }
+                            )
                         }
                     }
 
-                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Text(
-                                text = "Wallpaper Dimming",
-                                style = MaterialTheme.typography.labelMedium
-                            )
-                            Text(
-                                text = "${dimSliderValue.toInt()}%",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = MaterialTheme.colorScheme.primary,
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
-                        Slider(
-                            value = dimSliderValue,
-                            onValueChange = { dimSliderValue = it },
-                            onValueChangeFinished = {
-                                onUpdateDimPercent(dimSliderValue.toLong().coerceIn(0L, 85L))
-                            },
-                            valueRange = 0f..85f
-                        )
-                    }
-                }
-            }
-
-            Text(
-                text = "Preset Themes (Tap to Preview)",
-                style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-
-            FlowRow(
-                horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                ChatWallpaper.entries.forEach { wp ->
-                    val (c1, c2) = wallpaperColors(wp)
-                    val selected = currentState.customImageBase64.isBlank() && wp == currentState.preset
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        modifier = Modifier
-                            .width(78.dp)
-                            .clip(RoundedCornerShape(16.dp))
-                            .clickable {
-                                val initDim = if (selected) dimSliderValue.toLong().coerceIn(0L, 85L) else 0L
-                                previewTarget = WallpaperPreviewTarget.Preset(wp, initDim)
-                            }
-                            .padding(4.dp)
+                    // WhatsApp-style Preset Swatch Grid (tap to live-preview inside the phone frame)
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp),
+                        modifier = Modifier.fillMaxWidth()
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .size(62.dp)
-                                .clip(RoundedCornerShape(16.dp))
-                                .background(Brush.linearGradient(listOf(c1, c2)))
-                                .then(
-                                    if (selected) Modifier.border(3.dp, MaterialTheme.colorScheme.secondary, RoundedCornerShape(16.dp))
-                                    else Modifier.border(1.dp, Color.White.copy(alpha = 0.2f), RoundedCornerShape(16.dp))
+                        visiblePresets.forEach { wp ->
+                            val (c1, c2) = wallpaperColors(wp)
+                            val selected = draftCustomBase64.isBlank() && wp == draftPreset
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                modifier = Modifier
+                                    .width(76.dp)
+                                    .clip(RoundedCornerShape(16.dp))
+                                    .clickable {
+                                        draftCustomBase64 = ""
+                                        draftPreset = wp
+                                    }
+                                    .padding(3.dp)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .width(68.dp)
+                                        .height(84.dp)
+                                        .clip(RoundedCornerShape(16.dp))
+                                        .background(Brush.verticalGradient(listOf(c1, c2)))
+                                        .then(
+                                            if (selected) Modifier.border(3.dp, MaterialTheme.colorScheme.primary, RoundedCornerShape(16.dp))
+                                            else Modifier.border(1.dp, Color.White.copy(alpha = 0.22f), RoundedCornerShape(16.dp))
+                                        )
+                                        .padding(7.dp)
+                                ) {
+                                    // Mini bubble silhouettes inside each swatch
+                                    Column(
+                                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                                        modifier = Modifier.fillMaxSize()
+                                    ) {
+                                        Box(
+                                            modifier = Modifier
+                                                .fillMaxWidth(0.68f)
+                                                .height(10.dp)
+                                                .clip(RoundedCornerShape(6.dp))
+                                                .background(Color.White.copy(alpha = 0.25f))
+                                        )
+                                        Box(
+                                            modifier = Modifier
+                                                .align(Alignment.End)
+                                                .fillMaxWidth(0.72f)
+                                                .height(10.dp)
+                                                .clip(RoundedCornerShape(6.dp))
+                                                .background(MaterialTheme.colorScheme.primary.copy(alpha = 0.72f))
+                                        )
+                                    }
+                                    if (selected) {
+                                        Box(
+                                            modifier = Modifier
+                                                .size(20.dp)
+                                                .align(Alignment.BottomEnd)
+                                                .clip(CircleShape)
+                                                .background(MaterialTheme.colorScheme.primary),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Filled.Check,
+                                                contentDescription = "Selected",
+                                                tint = MaterialTheme.colorScheme.onPrimary,
+                                                modifier = Modifier.size(13.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                                Spacer(modifier = Modifier.height(5.dp))
+                                Text(
+                                    text = wp.label,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
                                 )
-                        )
-                        Spacer(modifier = Modifier.height(6.dp))
-                        Text(
-                            text = wp.label,
-                            style = MaterialTheme.typography.labelSmall,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
+                            }
+                        }
+                    }
+                }
+
+                // Bottom Action Bar ("Cancel" / "Set Wallpaper")
+                Surface(
+                    color = MaterialTheme.colorScheme.surface,
+                    tonalElevation = 6.dp,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .navigationBarsPadding()
+                            .padding(horizontal = 18.dp, vertical = 12.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = onDismiss,
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                        ) {
+                            Text("Cancel")
+                        }
+                        Button(
+                            onClick = {
+                                val finalDim = dimSliderValue.roundToInt().toLong().coerceIn(0L, 85L)
+                                if (draftCustomBase64.isNotBlank()) {
+                                    onSetCustomPhoto(draftCustomBase64, finalDim)
+                                } else {
+                                    onSelectWallpaper(draftPreset, finalDim)
+                                }
+                            },
+                            modifier = Modifier
+                                .weight(1.35f)
+                                .height(48.dp)
+                                .testTag("wallpaper_studio_set_button")
+                        ) {
+                            Icon(Icons.Filled.Check, contentDescription = null, modifier = Modifier.size(18.dp))
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Set Wallpaper")
+                        }
                     }
                 }
             }
-            Spacer(modifier = Modifier.height(10.dp))
         }
     }
 
@@ -640,10 +994,15 @@ fun WallpaperPickerSheet(
             onDismiss = { previewTarget = null },
             onApplyPhoto = { b64, dim ->
                 previewTarget = null
+                draftCustomBase64 = b64
+                dimSliderValue = dim.toFloat()
                 onSetCustomPhoto(b64, dim)
             },
             onApplyPreset = { preset, dim ->
                 previewTarget = null
+                draftCustomBase64 = ""
+                draftPreset = preset
+                dimSliderValue = dim.toFloat()
                 onSelectWallpaper(preset, dim)
             },
             onError = onNotify

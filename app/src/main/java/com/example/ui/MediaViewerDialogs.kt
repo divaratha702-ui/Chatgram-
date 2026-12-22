@@ -1,5 +1,8 @@
 package com.example.ui
 
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
 import android.graphics.Bitmap
 import android.graphics.SurfaceTexture
 import android.graphics.pdf.PdfRenderer
@@ -7,6 +10,7 @@ import android.media.MediaPlayer
 import android.os.ParcelFileDescriptor
 import android.view.Surface
 import android.view.TextureView
+import android.view.WindowManager
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -39,6 +43,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PictureAsPdf
 import androidx.compose.material.icons.filled.PlayArrow
@@ -69,7 +74,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -79,6 +86,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.DialogWindowProvider
 import com.example.media.ChatgramMediaHelper
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -86,11 +94,35 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 
+private tailrec fun Context.findHostActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findHostActivity()
+    else -> null
+}
+
+@Composable
+fun ProtectScreenCaptureEffect(enabled: Boolean = true) {
+    val view = LocalView.current
+    val context = LocalContext.current
+    DisposableEffect(enabled, view, context) {
+        if (!enabled) return@DisposableEffect onDispose {}
+        val dialogWindow = (view.parent as? DialogWindowProvider)?.window
+        val activityWindow = context.findHostActivity()?.window
+        dialogWindow?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        activityWindow?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        onDispose {
+            dialogWindow?.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+            activityWindow?.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        }
+    }
+}
+
 @Composable
 fun FullScreenImageDialog(
     base64: String = "",
     imageFile: File? = null,
     subtitle: String = "",
+    protectScreenshot: Boolean = false,
     onSaveToDownloads: (() -> Unit)? = null,
     onOpenExternal: (() -> Unit)? = null,
     onDismiss: () -> Unit
@@ -116,6 +148,7 @@ fun FullScreenImageDialog(
             decorFitsSystemWindows = false
         )
     ) {
+        ProtectScreenCaptureEffect(enabled = protectScreenshot)
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -155,12 +188,12 @@ fun FullScreenImageDialog(
                         .weight(1f)
                         .padding(start = 4.dp)
                 )
-                if (onSaveToDownloads != null) {
+                if (!protectScreenshot && onSaveToDownloads != null) {
                     IconButton(onClick = onSaveToDownloads) {
                         Icon(Icons.Filled.Download, contentDescription = "Save image", tint = Color.White)
                     }
                 }
-                if (onOpenExternal != null) {
+                if (!protectScreenshot && onOpenExternal != null) {
                     IconButton(onClick = onOpenExternal) {
                         Icon(
                             Icons.AutoMirrored.Filled.OpenInNew,
@@ -171,6 +204,35 @@ fun FullScreenImageDialog(
                 }
                 IconButton(onClick = onDismiss) {
                     Icon(Icons.Filled.Close, contentDescription = "Close photo", tint = Color.White)
+                }
+            }
+            if (protectScreenshot) {
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = Color.White.copy(alpha = 0.14f),
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .navigationBarsPadding()
+                        .padding(bottom = 22.dp)
+                        .testTag("screenshot_protected_badge")
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Filled.Lock,
+                            contentDescription = null,
+                            tint = Color.White,
+                            modifier = Modifier.size(14.dp)
+                        )
+                        Text(
+                            text = "Screenshots blocked to protect privacy",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = Color.White
+                        )
+                    }
                 }
             }
         }

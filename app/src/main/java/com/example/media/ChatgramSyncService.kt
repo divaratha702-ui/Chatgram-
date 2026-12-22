@@ -4,6 +4,8 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
 import android.os.Build
 import android.os.IBinder
 import androidx.core.app.ServiceCompat
@@ -17,6 +19,7 @@ import com.example.ui.resolveChatTitle
 import com.google.firebase.Firebase
 import com.google.firebase.auth.auth
 import com.google.firebase.firestore.DocumentSnapshot
+import com.google.firebase.firestore.FieldValue
 import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.ListenerRegistration
 
@@ -139,6 +142,26 @@ class ChatgramSyncService : Service() {
             .addSnapshotListener { snapshot, error ->
                 if (error != null || snapshot == null) return@addSnapshotListener
                 val rooms = snapshot.toObjects(ChatRoom::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                val canConfirmDelivery = !snapshot.metadata.isFromCache && isDeviceOnline()
+                if (canConfirmDelivery) {
+                    rooms.forEach { room ->
+                        val lastMsgTime = room.lastMessageAt
+                        val myDelivered = room.lastDeliveredAtByUser[uid]
+                        if (room.id.isNotBlank() &&
+                            room.lastMessageSenderId.isNotBlank() &&
+                            room.lastMessageSenderId != uid &&
+                            lastMsgTime != null &&
+                            (myDelivered == null || myDelivered < lastMsgTime)
+                        ) {
+                            db.collection("chats").document(room.id).update(
+                                mapOf(
+                                    "lastDeliveredAtByUser.$uid" to FieldValue.serverTimestamp(),
+                                    "updatedAt" to FieldValue.serverTimestamp()
+                                )
+                            )
+                        }
+                    }
+                }
                 if (!initializedChats) {
                     rooms.forEach { room ->
                         seenChatMessageTimes[room.id] = room.lastMessageAt?.toDate()?.time ?: 0L
@@ -264,6 +287,14 @@ class ChatgramSyncService : Service() {
                     }
                 }
             }
+    }
+
+    private fun isDeviceOnline(): Boolean {
+        val cm = getSystemService(ConnectivityManager::class.java) ?: return false
+        val network = cm.activeNetwork ?: return false
+        val caps = cm.getNetworkCapabilities(network) ?: return false
+        return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
+            caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
     }
 
     private companion object {

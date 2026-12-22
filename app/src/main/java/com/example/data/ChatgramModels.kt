@@ -3,6 +3,7 @@ package com.example.data
 import androidx.annotation.Keep
 import com.google.firebase.Timestamp
 import com.google.firebase.firestore.DocumentId
+import com.google.firebase.firestore.Exclude
 import com.google.firebase.firestore.IgnoreExtraProperties
 import com.google.firebase.firestore.ServerTimestamp
 
@@ -100,6 +101,7 @@ data class ChatRoom(
     val lastMessageSenderName: String = "",
     val lastMessageSenderId: String = "",
     val typingMap: Map<String, String> = emptyMap(),
+    val lastDeliveredAtByUser: Map<String, Timestamp> = emptyMap(),
     val lastReadAtByUser: Map<String, Timestamp> = emptyMap(),
     val unreadCounts: Map<String, Long> = emptyMap(),
     val disappearingHours: Long = 0L,
@@ -108,7 +110,9 @@ data class ChatRoom(
     val requestRecipientId: String = "",
     @ServerTimestamp val lastMessageAt: Timestamp? = null,
     @ServerTimestamp val createdAt: Timestamp? = null,
-    @ServerTimestamp val updatedAt: Timestamp? = null
+    @ServerTimestamp val updatedAt: Timestamp? = null,
+    @get:Exclude val isPendingSync: Boolean = false,
+    @get:Exclude val isFromCache: Boolean = false
 )
 
 @Keep
@@ -143,7 +147,8 @@ data class ChatMessage(
     val reactions: Map<String, String> = emptyMap(),
     val participantIds: List<String> = emptyList(),
     @ServerTimestamp val createdAt: Timestamp? = null,
-    @ServerTimestamp val updatedAt: Timestamp? = null
+    @ServerTimestamp val updatedAt: Timestamp? = null,
+    @get:Exclude val isPendingSync: Boolean = false
 )
 
 @Keep
