@@ -726,6 +726,7 @@ private fun ChatgramApprovedContent(
                                 }
                             )
                         } else {
+                            val currentUploadProgress by viewModel.uploadProgress.collectAsStateWithLifecycle()
                             ChatDetailScreen(
                                 currentUserId = currentUserId,
                                 room = activeChatRoom,
@@ -734,6 +735,7 @@ private fun ChatgramApprovedContent(
                                 wallpaper = activeChatWallpaper,
                                 isPeerBlocked = isPeerBlocked,
                                 messagesState = activeMessagesState,
+                                uploadProgress = currentUploadProgress,
                                 onBack = {
                                     viewModel.selectChat(null)
                                     navController.popBackStack()
@@ -744,6 +746,12 @@ private fun ChatgramApprovedContent(
                                 onSendScheduledNow = viewModel::sendScheduledNow,
                                 onSendMediaMessage = { room, text, type, b64, fName, mime, dur, reply, viewOnce ->
                                     viewModel.sendMediaMessage(room, text, type, b64, fName, mime, dur, reply, viewOnce)
+                                },
+                                onSendFileOrVideoUri = { room, uri, forceVideo, caption, reply ->
+                                    viewModel.sendFileOrVideoUri(context, room, uri, forceVideo, caption, reply)
+                                },
+                                onDownloadChunkedMedia = { chatId, msg, onReady ->
+                                    viewModel.downloadChunkedMedia(context, chatId, msg, onReady)
                                 },
                                 onMarkViewOnceViewed = viewModel::markViewOnceViewed,
                                 onEditMessage = viewModel::editMessage,

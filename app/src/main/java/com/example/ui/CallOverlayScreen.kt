@@ -35,12 +35,15 @@ import androidx.compose.material.icons.filled.MicOff
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material.icons.filled.VideocamOff
 import androidx.compose.material.icons.filled.VolumeUp
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -59,10 +62,12 @@ import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.CallSession
 import com.example.data.IceCandidateRecord
+import com.example.media.ChatgramMediaHelper
 import com.example.media.WebRtcCallManager
 import kotlinx.coroutines.delay
 import org.webrtc.SurfaceViewRenderer
@@ -123,6 +128,8 @@ fun CallOverlayScreen(
         }
     }
 
+    var cameraPermissionPermanentlyDenied by remember { mutableStateOf(false) }
+
     val permissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions()
     ) { results ->
@@ -130,6 +137,12 @@ fun CallOverlayScreen(
             ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
         hasCameraPermission = results[Manifest.permission.CAMERA] == true ||
             ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+        if (isVideo && !hasCameraPermission && activity != null) {
+            cameraPermissionPermanentlyDenied =
+                !ActivityCompat.shouldShowRequestPermissionRationale(activity, Manifest.permission.CAMERA)
+        } else if (hasCameraPermission) {
+            cameraPermissionPermanentlyDenied = false
+        }
     }
 
     LaunchedEffect(callSession.id, isVideo) {
@@ -491,6 +504,48 @@ fun CallOverlayScreen(
                     verticalArrangement = Arrangement.spacedBy(20.dp),
                     modifier = Modifier.padding(bottom = 16.dp)
                 ) {
+                    if (isVideo && (!hasCameraPermission || !hasAudioPermission)) {
+                        Surface(
+                            shape = RoundedCornerShape(18.dp),
+                            color = Color.White.copy(alpha = 0.14f),
+                            modifier = Modifier.padding(horizontal = 12.dp)
+                        ) {
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
+                            ) {
+                                Text(
+                                    text = if (!hasCameraPermission) {
+                                        "Camera permission is required for video calls"
+                                    } else {
+                                        "Microphone permission is required for calls"
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = Color.White
+                                )
+                                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                    Button(
+                                        onClick = {
+                                            if (cameraPermissionPermanentlyDenied) {
+                                                ChatgramMediaHelper.openAppSettings(context)
+                                            } else {
+                                                permissionLauncher.launch(
+                                                    arrayOf(Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO)
+                                                )
+                                            }
+                                        },
+                                        colors = ButtonDefaults.buttonColors(
+                                            containerColor = MaterialTheme.colorScheme.primary
+                                        )
+                                    ) {
+                                        Text(if (cameraPermissionPermanentlyDenied) "Open Settings" else "Enable Camera")
+                                    }
+                                }
+                            }
+                        }
+                    }
+
                     if (!isIncomingRinging) {
                         Row(horizontalArrangement = Arrangement.spacedBy(24.dp)) {
                             CallControlChip(

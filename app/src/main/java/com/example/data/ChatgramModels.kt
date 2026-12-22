@@ -115,6 +115,8 @@ data class ChatMessage(
     val text: String = "",
     val messageType: String = "text",
     val mediaBase64: String = "",
+    val mediaChunkCount: Long = 0L,
+    val fileSizeBytes: Long = 0L,
     val fileName: String = "",
     val mimeType: String = "",
     val mediaDurationSec: Long = 0L,

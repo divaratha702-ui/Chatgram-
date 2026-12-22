@@ -76,12 +76,14 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.credentials.CredentialManager
 import com.example.R
 import com.example.auth.attemptAutoSignIn
 import com.example.auth.onGoogleSignInClicked
 import com.example.auth.signOut
 import com.example.data.UserAccount
+import com.example.ui.theme.SyneBrandFamily
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
@@ -396,13 +398,15 @@ fun AuthScreen(
                         }
                         Column {
                             Text(
-                                text = "Login",
-                                style = MaterialTheme.typography.headlineMedium,
-                                fontWeight = FontWeight.Bold,
+                                text = "CHATO",
+                                fontFamily = SyneBrandFamily,
+                                fontWeight = FontWeight.ExtraBold,
+                                fontSize = 26.sp,
+                                letterSpacing = 2.5.sp,
                                 color = Color.White
                             )
                             Text(
-                                text = "Welcome back, sign in to Chato",
+                                text = "Welcome back, sign in to continue",
                                 style = MaterialTheme.typography.bodySmall,
                                 color = Color.White.copy(alpha = 0.72f)
                             )

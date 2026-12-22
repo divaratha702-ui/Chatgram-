@@ -1,11 +1,14 @@
 package com.example.ui
 
+import android.widget.MediaController
+import android.widget.VideoView
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,15 +21,18 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Forward
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.automirrored.filled.Reply
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.AttachFile
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Done
 import androidx.compose.material.icons.filled.DoneAll
@@ -52,6 +58,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.ContentScale
@@ -62,10 +69,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.example.data.ChatMessage
 import com.example.media.ChatgramMediaHelper
+import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Locale
 
@@ -80,6 +89,7 @@ fun MessageBubbleItem(
     isPlayingVoice: Boolean,
     showActions: Boolean,
     onSelectToggle: () -> Unit,
+    onCopy: () -> Unit,
     onReply: () -> Unit,
     onEdit: () -> Unit,
     onForward: () -> Unit,
@@ -92,6 +102,7 @@ fun MessageBubbleItem(
     onOpenViewOnce: (ChatMessage) -> Unit,
     onSendScheduledNow: () -> Unit,
     onToggleVoicePlay: () -> Unit,
+    onOpenVideo: (ChatMessage) -> Unit,
     onOpenFile: () -> Unit
 ) {
     val haptic = LocalHapticFeedback.current
@@ -125,7 +136,7 @@ fun MessageBubbleItem(
     }
 
     val imageBitmap = remember(message.mediaBase64, message.messageType, message.viewOnce) {
-        if (message.messageType == "image" && !message.viewOnce && message.mediaBase64.isNotBlank()) {
+        if ((message.messageType == "image" || message.messageType == "video") && !message.viewOnce && message.mediaBase64.isNotBlank()) {
             ChatgramMediaHelper.decodeBase64ToImageBitmap(message.mediaBase64)
         } else null
     }
@@ -430,7 +441,83 @@ fun MessageBubbleItem(
                         }
                     }
 
+                    "video" -> {
+                        val durText = if (message.mediaDurationSec > 0L) {
+                            "%d:%02d".format(message.mediaDurationSec / 60L, message.mediaDurationSec % 60L)
+                        } else ""
+                        val sizeText = ChatgramMediaHelper.formatFileSize(message.fileSizeBytes)
+                        val metaBadge = listOf(durText, sizeText).filter { it.isNotBlank() }.joinToString(" · ")
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(190.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(
+                                    Brush.linearGradient(
+                                        listOf(Color(0xFF1E1338), Color(0xFF0C0A1A))
+                                    )
+                                )
+                                .clickable { onOpenVideo(message) }
+                                .testTag("video_bubble_${message.id}"),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            if (imageBitmap != null) {
+                                Image(
+                                    bitmap = imageBitmap,
+                                    contentDescription = "Video thumbnail",
+                                    contentScale = ContentScale.Crop,
+                                    modifier = Modifier.fillMaxSize()
+                                )
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .background(Color.Black.copy(alpha = 0.30f))
+                                )
+                            }
+                            Surface(
+                                shape = CircleShape,
+                                color = Color.Black.copy(alpha = 0.68f),
+                                modifier = Modifier.size(56.dp)
+                            ) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    Icon(
+                                        imageVector = Icons.Filled.PlayArrow,
+                                        contentDescription = "Play video",
+                                        tint = Color.White,
+                                        modifier = Modifier.size(32.dp)
+                                    )
+                                }
+                            }
+                            if (metaBadge.isNotBlank()) {
+                                Surface(
+                                    shape = RoundedCornerShape(8.dp),
+                                    color = Color.Black.copy(alpha = 0.68f),
+                                    modifier = Modifier
+                                        .align(Alignment.BottomStart)
+                                        .padding(8.dp)
+                                ) {
+                                    Text(
+                                        text = metaBadge,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = Color.White,
+                                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
+                                    )
+                                }
+                            }
+                        }
+                        if (message.text.isNotBlank() && message.text != "Video") {
+                            Spacer(modifier = Modifier.height(6.dp))
+                            Text(
+                                text = message.text,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = if (isMine) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                    }
+
                     "file" -> {
+                        val sizeText = ChatgramMediaHelper.formatFileSize(message.fileSizeBytes)
+                        val fileSubtitle = if (sizeText.isNotBlank()) "$sizeText · Tap to open" else "Tap to open document"
                         Surface(
                             onClick = onOpenFile,
                             shape = RoundedCornerShape(14.dp),
@@ -462,7 +549,7 @@ fun MessageBubbleItem(
                                         color = if (isMine) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface
                                     )
                                     Text(
-                                        text = "Tap to open document",
+                                        text = fileSubtitle,
                                         style = MaterialTheme.typography.labelSmall,
                                         color = if (isMine) MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.8f)
                                         else MaterialTheme.colorScheme.onSurfaceVariant
@@ -688,11 +775,25 @@ fun MessageBubbleItem(
                 Row(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(1.dp),
-                    modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                    modifier = Modifier
+                        .horizontalScroll(rememberScrollState())
+                        .padding(horizontal = 6.dp, vertical = 2.dp)
                 ) {
                     listOf("❤️", "👍", "😂", "🔥").forEach { emoji ->
                         IconButton(onClick = { onReact(emoji) }) {
                             Text(emoji, fontSize = 18.sp)
+                        }
+                    }
+                    if (message.text.isNotBlank()) {
+                        IconButton(
+                            onClick = onCopy,
+                            modifier = Modifier.testTag("copy_message_button")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.ContentCopy,
+                                contentDescription = "Copy text",
+                                modifier = Modifier.size(20.dp)
+                            )
                         }
                     }
                     IconButton(onClick = onReply) {
@@ -806,6 +907,70 @@ fun FullScreenImageDialog(
                     .padding(20.dp)
             ) {
                 Icon(Icons.Filled.Close, contentDescription = "Close photo", tint = Color.White)
+            }
+        }
+    }
+}
+
+@Composable
+fun FullScreenVideoDialog(
+    videoFile: File,
+    title: String = "Video",
+    onOpenExternal: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(Color.Black),
+            contentAlignment = Alignment.Center
+        ) {
+            AndroidView(
+                factory = { ctx ->
+                    VideoView(ctx).apply {
+                        val controller = MediaController(ctx)
+                        controller.setAnchorView(this)
+                        setMediaController(controller)
+                        setVideoPath(videoFile.absolutePath)
+                        setOnPreparedListener { mp ->
+                            mp.isLooping = false
+                            start()
+                        }
+                    }
+                },
+                modifier = Modifier.fillMaxSize()
+            )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .align(Alignment.TopCenter)
+                    .background(Color.Black.copy(alpha = 0.55f))
+                    .padding(horizontal = 16.dp, vertical = 14.dp)
+            ) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleMedium,
+                    color = Color.White,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                IconButton(onClick = onOpenExternal) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.OpenInNew,
+                        contentDescription = "Open in external player",
+                        tint = Color.White
+                    )
+                }
+                IconButton(onClick = onDismiss) {
+                    Icon(Icons.Filled.Close, contentDescription = "Close video", tint = Color.White)
+                }
             }
         }
     }

@@ -1,5 +1,8 @@
 package com.example.data
 
+import android.content.Context
+import android.net.Uri
+import android.util.Base64
 import com.google.firebase.Firebase
 import com.google.firebase.Timestamp
 import com.google.firebase.auth.FirebaseAuth
@@ -10,12 +13,16 @@ import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.firestore.FirebaseFirestoreException
 import com.google.firebase.firestore.snapshots
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.tasks.await
+import kotlinx.coroutines.withContext
+import java.io.File
+import java.io.FileOutputStream
 import java.security.MessageDigest
 import java.util.Date
 
@@ -1369,6 +1376,7 @@ class ChatgramRepository(
                 val previewText = when {
                     viewOnce && messageType == "image" -> "1️⃣ View Once Photo"
                     messageType == "image" -> if (cleanText == "Photo") "📷 Photo" else "📷 $cleanText"
+                    messageType == "video" -> if (mediaDurationSec > 0L) "🎬 Video (${mediaDurationSec}s)" else "🎬 Video"
                     messageType == "audio" -> "🎤 Voice note (${mediaDurationSec}s)"
                     messageType == "file" -> "📎 ${fileName.ifBlank { cleanText }}"
                     messageType == "poll" -> "📊 Poll: $cleanText"
@@ -1393,6 +1401,241 @@ class ChatgramRepository(
             throw e
         } catch (e: Exception) {
             handleFirestoreError(e, OperationType.CREATE, msgRef.path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun sendChunkedMediaMessage(
+        context: Context,
+        room: ChatRoom,
+        senderName: String,
+        senderEmoji: String,
+        uri: Uri,
+        messageType: String,
+        fileName: String,
+        mimeType: String,
+        caption: String,
+        durationSec: Long,
+        totalKnownBytes: Long,
+        thumbnailBase64: String,
+        replyTo: ChatMessage? = null,
+        onProgress: (uploadedBytes: Long, totalBytes: Long) -> Unit = { _, _ -> }
+    ): Result<Unit> {
+        val uid = auth.currentUser?.uid
+            ?: return Result.failure(IllegalStateException("Not signed in"))
+        val cleanSender = senderName.trim().ifBlank { "Member" }.take(50)
+        val cleanEmoji = senderEmoji.trim().ifBlank { "💬" }.take(12)
+        val safeFileName = fileName.trim().ifBlank {
+            if (messageType == "video") "video.mp4" else "attachment"
+        }.take(120)
+        val safeMime = mimeType.trim().ifBlank {
+            if (messageType == "video") "video/mp4" else "application/octet-stream"
+        }.take(80)
+        val cleanText = caption.trim().ifBlank {
+            if (messageType == "video") "Video" else safeFileName
+        }.take(1000)
+
+        val msgRef = db.collection("chats").document(room.id).collection("messages").document()
+        val participants = (room.participantIds + uid).distinct().take(50)
+        val chunkRawSize = 360_000 // ~480 KB base64, safely under Firestore 1 MiB doc limit
+
+        return try {
+            var chunkIndex = 0
+            var totalUploaded = 0L
+            var inlineBase64 = ""
+
+            withContext(Dispatchers.IO) {
+                val inputStream = context.contentResolver.openInputStream(uri)
+                    ?: throw IllegalStateException("Could not open selected file.")
+                inputStream.use { stream ->
+                    val buffer = ByteArray(chunkRawSize)
+                    var firstRead = stream.read(buffer)
+                    if (firstRead <= 0) {
+                        throw IllegalArgumentException("Selected file is empty.")
+                    }
+                    // Read full first chunk up to chunkRawSize
+                    while (firstRead < chunkRawSize) {
+                        val extra = stream.read(buffer, firstRead, chunkRawSize - firstRead)
+                        if (extra <= 0) break
+                        firstRead += extra
+                    }
+
+                    // Peek if there are more bytes to decide inline vs chunked
+                    val secondBuf = ByteArray(chunkRawSize)
+                    var secondRead = stream.read(secondBuf)
+                    if (secondRead <= 0 && messageType != "video") {
+                        // Small non-video file fits inline in a single message doc
+                        inlineBase64 = Base64.encodeToString(buffer, 0, firstRead, Base64.NO_WRAP)
+                        totalUploaded = firstRead.toLong()
+                        onProgress(totalUploaded, totalUploaded)
+                    } else {
+                        // Stream first chunk
+                        val b64First = Base64.encodeToString(buffer, 0, firstRead, Base64.NO_WRAP)
+                        msgRef.collection("chunks").document("c_%05d".format(chunkIndex)).set(
+                            mapOf(
+                                "index" to chunkIndex,
+                                "data" to b64First,
+                                "senderId" to uid,
+                                "participantIds" to participants,
+                                "createdAt" to FieldValue.serverTimestamp()
+                            )
+                        ).await()
+                        chunkIndex += 1
+                        totalUploaded += firstRead.toLong()
+                        onProgress(totalUploaded, maxOf(totalKnownBytes, totalUploaded))
+
+                        // Stream remaining chunks
+                        var currentRead = secondRead
+                        while (currentRead > 0) {
+                            while (currentRead < chunkRawSize) {
+                                val extra = stream.read(secondBuf, currentRead, chunkRawSize - currentRead)
+                                if (extra <= 0) break
+                                currentRead += extra
+                            }
+                            val b64 = Base64.encodeToString(secondBuf, 0, currentRead, Base64.NO_WRAP)
+                            msgRef.collection("chunks").document("c_%05d".format(chunkIndex)).set(
+                                mapOf(
+                                    "index" to chunkIndex,
+                                    "data" to b64,
+                                    "senderId" to uid,
+                                    "participantIds" to participants,
+                                    "createdAt" to FieldValue.serverTimestamp()
+                                )
+                            ).await()
+                            chunkIndex += 1
+                            totalUploaded += currentRead.toLong()
+                            onProgress(totalUploaded, maxOf(totalKnownBytes, totalUploaded))
+                            currentRead = stream.read(secondBuf)
+                        }
+                    }
+                }
+            }
+
+            val finalPayload = mutableMapOf<String, Any>(
+                "chatId" to room.id,
+                "senderId" to uid,
+                "senderName" to cleanSender,
+                "senderEmoji" to cleanEmoji,
+                "text" to cleanText,
+                "messageType" to messageType.take(16),
+                "fileName" to safeFileName,
+                "mimeType" to safeMime,
+                "fileSizeBytes" to totalUploaded,
+                "mediaChunkCount" to chunkIndex.toLong(),
+                "forwarded" to false,
+                "edited" to false,
+                "reactions" to emptyMap<String, String>(),
+                "starredBy" to emptyList<String>(),
+                "hiddenBy" to emptyList<String>(),
+                "participantIds" to participants,
+                "createdAt" to FieldValue.serverTimestamp(),
+                "updatedAt" to FieldValue.serverTimestamp()
+            )
+            if (inlineBase64.isNotBlank()) {
+                finalPayload["mediaBase64"] = inlineBase64.take(550_000)
+            } else if (messageType == "video" && thumbnailBase64.isNotBlank()) {
+                finalPayload["mediaBase64"] = thumbnailBase64.take(150_000)
+            }
+            if (durationSec > 0L) {
+                finalPayload["mediaDurationSec"] = durationSec.coerceIn(0L, 86400L)
+            }
+            if (room.disappearingHours > 0L) {
+                val expireMs = System.currentTimeMillis() + (room.disappearingHours * 3_600_000L)
+                finalPayload["expiresAt"] = Timestamp(Date(expireMs))
+            }
+            if (replyTo != null && replyTo.id.isNotBlank()) {
+                finalPayload["replyToId"] = replyTo.id.take(128)
+                finalPayload["replyToPreview"] = replyTo.text.take(120)
+                finalPayload["replyToSender"] = replyTo.senderName.take(50)
+            }
+            msgRef.set(finalPayload).await()
+
+            val nextUnread = room.unreadCounts.toMutableMap()
+            participants.forEach { memberId ->
+                if (memberId == uid) nextUnread[memberId] = 0L
+                else nextUnread[memberId] = ((nextUnread[memberId] ?: 0L) + 1L).coerceAtMost(999L)
+            }
+            val previewText = when (messageType) {
+                "video" -> if (durationSec > 0L) "🎬 Video (${durationSec}s)" else "🎬 Video"
+                else -> "📎 $safeFileName"
+            }.take(300)
+
+            db.collection("chats").document(room.id).update(
+                mapOf(
+                    "lastMessageText" to previewText,
+                    "lastMessageSenderName" to cleanSender,
+                    "lastMessageSenderId" to uid,
+                    "lastMessageAt" to FieldValue.serverTimestamp(),
+                    "lastReadAtByUser.$uid" to FieldValue.serverTimestamp(),
+                    "unreadCounts" to nextUnread,
+                    "typingMap.$uid" to FieldValue.delete(),
+                    "updatedAt" to FieldValue.serverTimestamp()
+                )
+            ).await()
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            handleFirestoreError(e, OperationType.CREATE, msgRef.path)
+            Result.failure(e)
+        }
+    }
+
+    suspend fun downloadChunkedMediaToFile(
+        context: Context,
+        chatId: String,
+        message: ChatMessage,
+        onProgress: (downloadedChunks: Int, totalChunks: Int) -> Unit = { _, _ -> }
+    ): Result<File> {
+        val uid = auth.currentUser?.uid
+            ?: return Result.failure(IllegalStateException("Not signed in"))
+        val safeName = message.fileName
+            .replace(Regex("[^a-zA-Z0-9._-]"), "_")
+            .ifBlank { if (message.messageType == "video") "video.mp4" else "attachment.bin" }
+        val outDir = File(context.cacheDir, "shared_docs").apply { mkdirs() }
+        val outFile = File(outDir, "${message.id}_$safeName")
+        if (outFile.exists() && outFile.length() > 0L && (message.fileSizeBytes <= 0L || outFile.length() == message.fileSizeBytes)) {
+            return Result.success(outFile)
+        }
+
+        return try {
+            withContext(Dispatchers.IO) {
+                if (message.mediaChunkCount <= 0L && message.mediaBase64.isNotBlank() && message.messageType != "video") {
+                    val bytes = Base64.decode(message.mediaBase64, Base64.DEFAULT)
+                    outFile.writeBytes(bytes)
+                    return@withContext Result.success(outFile)
+                }
+
+                val snap = db.collection("chats").document(chatId)
+                    .collection("messages").document(message.id)
+                    .collection("chunks")
+                    .whereArrayContains("participantIds", uid)
+                    .get()
+                    .await()
+                val sortedDocs = snap.documents.sortedBy { it.getLong("index") ?: 0L }
+                if (sortedDocs.isEmpty()) {
+                    return@withContext Result.failure(IllegalStateException("Attachment data not found."))
+                }
+                val total = sortedDocs.size
+                val tempFile = File(outDir, "${message.id}_$safeName.part")
+                FileOutputStream(tempFile).use { fos ->
+                    sortedDocs.forEachIndexed { idx, doc ->
+                        val b64 = doc.getString("data").orEmpty()
+                        if (b64.isNotEmpty()) {
+                            val bytes = Base64.decode(b64, Base64.DEFAULT)
+                            fos.write(bytes)
+                        }
+                        onProgress(idx + 1, total)
+                    }
+                    fos.flush()
+                }
+                if (outFile.exists()) outFile.delete()
+                tempFile.renameTo(outFile)
+                Result.success(outFile)
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
             Result.failure(e)
         }
     }
@@ -1601,6 +1844,13 @@ class ChatgramRepository(
         val msgRef = db.collection("chats").document(chatId).collection("messages").document(messageId)
         return try {
             require(uid.isNotBlank() && messageId.isNotBlank())
+            runCatching {
+                val chunkSnap = msgRef.collection("chunks")
+                    .whereArrayContains("participantIds", uid)
+                    .get()
+                    .await()
+                chunkSnap.documents.forEach { it.reference.delete().await() }
+            }
             msgRef.delete().await()
             Result.success(Unit)
         } catch (e: CancellationException) {

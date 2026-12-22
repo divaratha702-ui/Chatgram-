@@ -22,6 +22,11 @@ val PlusJakartaFamily = FontFamily(
     Font(R.font.plus_jakarta_sans, FontWeight.Bold),
 )
 
+val SyneBrandFamily = FontFamily(
+    Font(R.font.syne, FontWeight.Bold),
+    Font(R.font.syne, FontWeight.ExtraBold),
+)
+
 val Typography = Typography(
     displaySmall = TextStyle(
         fontFamily = SpaceGroteskFamily,

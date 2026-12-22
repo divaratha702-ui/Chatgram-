@@ -1,5 +1,7 @@
 package com.example.ui
 
+import android.content.Context
+import android.net.Uri
 import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
@@ -16,9 +18,11 @@ import com.example.data.MomentPost
 import com.example.data.PublicProfile
 import com.example.data.UiState
 import com.example.data.UserAccount
+import com.example.media.ChatgramMediaHelper
 import com.google.firebase.Timestamp
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -33,6 +37,17 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.File
+
+data class UploadProgressState(
+    val fileName: String,
+    val uploadedBytes: Long,
+    val totalBytes: Long
+) {
+    val fraction: Float
+        get() = if (totalBytes > 0L) (uploadedBytes.toFloat() / totalBytes.toFloat()).coerceIn(0f, 1f) else 0f
+}
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class ChatgramViewModel(
@@ -45,6 +60,9 @@ class ChatgramViewModel(
 
     private val _isBusy = MutableStateFlow(false)
     val isBusy: StateFlow<Boolean> = _isBusy.asStateFlow()
+
+    private val _uploadProgress = MutableStateFlow<UploadProgressState?>(null)
+    val uploadProgress: StateFlow<UploadProgressState?> = _uploadProgress.asStateFlow()
 
     private val _isAppLocked = MutableStateFlow(false)
     val isAppLocked: StateFlow<Boolean> = _isAppLocked.asStateFlow()
@@ -726,6 +744,81 @@ class ChatgramViewModel(
                 viewOnce = viewOnce
             ).onFailure { _events.tryEmit(it.localizedMessage ?: "Could not send attachment") }
             _isBusy.value = false
+        }
+    }
+
+    fun sendFileOrVideoUri(
+        context: Context,
+        room: ChatRoom,
+        uri: Uri,
+        forceVideo: Boolean = false,
+        caption: String = "",
+        replyTo: ChatMessage? = null
+    ) {
+        val senderName = publicProfile.value?.displayName ?: userAccount.value?.displayName ?: "Member"
+        val senderEmoji = publicProfile.value?.avatarEmoji ?: "💬"
+        val appCtx = context.applicationContext
+        viewModelScope.launch {
+            _isBusy.value = true
+            val metaRes = withContext(Dispatchers.IO) {
+                ChatgramMediaHelper.inspectMediaUri(appCtx, uri, forceVideo)
+            }
+            val meta = metaRes.getOrElse {
+                _events.tryEmit(it.localizedMessage ?: "Could not read selected file")
+                _isBusy.value = false
+                return@launch
+            }
+            val isVideo = forceVideo || meta.mimeType.startsWith("video/")
+            _uploadProgress.value = UploadProgressState(meta.fileName, 0L, meta.sizeBytes)
+            repository.sendChunkedMediaMessage(
+                context = appCtx,
+                room = room,
+                senderName = senderName,
+                senderEmoji = senderEmoji,
+                uri = uri,
+                messageType = if (isVideo) "video" else "file",
+                fileName = meta.fileName,
+                mimeType = meta.mimeType,
+                caption = caption.ifBlank { if (isVideo) "Video" else meta.fileName },
+                durationSec = meta.durationSec,
+                totalKnownBytes = meta.sizeBytes,
+                thumbnailBase64 = meta.thumbnailBase64,
+                replyTo = replyTo,
+                onProgress = { uploaded, total ->
+                    _uploadProgress.value = UploadProgressState(meta.fileName, uploaded, total)
+                }
+            ).onFailure {
+                _events.tryEmit(it.localizedMessage ?: "Could not send file")
+            }
+            _uploadProgress.value = null
+            _isBusy.value = false
+        }
+    }
+
+    fun downloadChunkedMedia(
+        context: Context,
+        chatId: String,
+        message: ChatMessage,
+        onReady: (File) -> Unit
+    ) {
+        val appCtx = context.applicationContext
+        viewModelScope.launch {
+            _uploadProgress.value = UploadProgressState("Downloading ${message.fileName.ifBlank { "file" }}", 0L, maxOf(message.mediaChunkCount, 1L))
+            val res = repository.downloadChunkedMediaToFile(
+                context = appCtx,
+                chatId = chatId,
+                message = message,
+                onProgress = { done, total ->
+                    _uploadProgress.value = UploadProgressState(
+                        "Downloading ${message.fileName.ifBlank { "file" }}",
+                        done.toLong(),
+                        total.toLong()
+                    )
+                }
+            )
+            _uploadProgress.value = null
+            res.onSuccess { file -> onReady(file) }
+                .onFailure { _events.tryEmit(it.localizedMessage ?: "Could not download attachment") }
         }
     }
 

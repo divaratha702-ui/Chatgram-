@@ -96,6 +96,7 @@ import com.example.data.ChatRoom
 import com.example.data.PublicProfile
 import com.example.data.UiState
 import com.example.data.UserAccount
+import com.example.ui.theme.SyneBrandFamily
 
 @Composable
 fun ChatsScreen(
@@ -220,25 +221,12 @@ fun ChatsScreen(
                             }
                             Column {
                                 Text(
-                                    text = buildAnnotatedString {
-                                        withStyle(
-                                            SpanStyle(
-                                                color = MaterialTheme.colorScheme.onBackground,
-                                                fontWeight = FontWeight.ExtraBold
-                                            )
-                                        ) {
-                                            append("Cha")
-                                        }
-                                        withStyle(
-                                            SpanStyle(
-                                                color = MaterialTheme.colorScheme.primary,
-                                                fontWeight = FontWeight.ExtraBold
-                                            )
-                                        ) {
-                                            append("to")
-                                        }
-                                    },
-                                    style = MaterialTheme.typography.headlineSmall
+                                    text = "CHATO",
+                                    fontFamily = SyneBrandFamily,
+                                    fontWeight = FontWeight.ExtraBold,
+                                    fontSize = 24.sp,
+                                    letterSpacing = 2.5.sp,
+                                    color = MaterialTheme.colorScheme.onBackground
                                 )
                                 Text(
                                     text = "Chat • Connect • Share",

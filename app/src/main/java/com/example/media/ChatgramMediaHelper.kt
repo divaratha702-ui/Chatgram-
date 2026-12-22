@@ -12,12 +12,14 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.hardware.biometrics.BiometricManager
 import android.hardware.biometrics.BiometricPrompt
+import android.media.MediaMetadataRetriever
 import android.media.MediaPlayer
 import android.media.MediaRecorder
 import android.net.Uri
 import android.os.Build
 import android.os.CancellationSignal
 import android.provider.OpenableColumns
+import android.provider.Settings
 import android.util.Base64
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
@@ -38,7 +40,137 @@ data class PickedFilePayload(
     val sizeBytes: Int
 )
 
+data class PickedMediaMeta(
+    val fileName: String,
+    val mimeType: String,
+    val sizeBytes: Long,
+    val durationSec: Long,
+    val thumbnailBase64: String
+)
+
 object ChatgramMediaHelper {
+
+    fun formatFileSize(bytes: Long): String {
+        if (bytes <= 0L) return ""
+        val kb = 1024.0
+        val mb = kb * 1024.0
+        val gb = mb * 1024.0
+        return when {
+            bytes >= gb -> String.format("%.1f GB", bytes / gb)
+            bytes >= mb -> String.format("%.1f MB", bytes / mb)
+            bytes >= kb -> String.format("%.0f KB", bytes / kb)
+            else -> "$bytes B"
+        }
+    }
+
+    fun openAppSettings(context: Context) {
+        val intent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+            data = Uri.fromParts("package", context.packageName, null)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        runCatching { context.startActivity(intent) }
+    }
+
+    fun createCameraCaptureUri(context: Context, isVideo: Boolean): Uri {
+        val dir = File(context.cacheDir, "camera_media").apply { mkdirs() }
+        val ext = if (isVideo) "mp4" else "jpg"
+        val file = File(dir, "capture_${System.currentTimeMillis()}.$ext")
+        return FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+    }
+
+    fun inspectMediaUri(context: Context, uri: Uri, forceVideo: Boolean = false): Result<PickedMediaMeta> {
+        return try {
+            val resolver = context.contentResolver
+            var displayName = if (forceVideo) "video_${System.currentTimeMillis()}.mp4" else "attachment"
+            var sizeBytes = 0L
+            resolver.query(
+                uri,
+                arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE),
+                null,
+                null,
+                null
+            )?.use { cursor ->
+                if (cursor.moveToFirst()) {
+                    val nameIdx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                    if (nameIdx >= 0) {
+                        val candidate = cursor.getString(nameIdx)?.take(100).orEmpty()
+                        if (candidate.isNotBlank()) displayName = candidate
+                    }
+                    val sizeIdx = cursor.getColumnIndex(OpenableColumns.SIZE)
+                    if (sizeIdx >= 0 && !cursor.isNull(sizeIdx)) {
+                        sizeBytes = cursor.getLong(sizeIdx).coerceAtLeast(0L)
+                    }
+                }
+            }
+            if (sizeBytes <= 0L) {
+                sizeBytes = runCatching {
+                    resolver.openAssetFileDescriptor(uri, "r")?.use { it.length } ?: 0L
+                }.getOrDefault(0L).coerceAtLeast(0L)
+            }
+            val rawMime = resolver.getType(uri)?.take(75).orEmpty()
+            val mimeType = when {
+                rawMime.isNotBlank() -> rawMime
+                forceVideo -> "video/mp4"
+                displayName.endsWith(".mp4", true) || displayName.endsWith(".mkv", true) || displayName.endsWith(".mov", true) || displayName.endsWith(".3gp", true) -> "video/mp4"
+                else -> "application/octet-stream"
+            }
+            val isVideo = forceVideo || mimeType.startsWith("video/")
+            var durationSec = 0L
+            var thumbB64 = ""
+            if (isVideo) {
+                val retriever = MediaMetadataRetriever()
+                runCatching {
+                    retriever.setDataSource(context, uri)
+                    val durMs = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
+                    durationSec = (durMs / 1000L).coerceIn(0L, 86400L)
+                    val frame = retriever.getFrameAtTime(0L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
+                        ?: retriever.frameAtTime
+                    if (frame != null) {
+                        val scale = minOf(1f, 480f / max(frame.width, frame.height).toFloat())
+                        val scaled = if (scale < 1f) {
+                            Bitmap.createScaledBitmap(
+                                frame,
+                                (frame.width * scale).toInt().coerceAtLeast(1),
+                                (frame.height * scale).toInt().coerceAtLeast(1),
+                                true
+                            ).also { if (it != frame) frame.recycle() }
+                        } else frame
+                        val out = ByteArrayOutputStream()
+                        scaled.compress(Bitmap.CompressFormat.JPEG, 70, out)
+                        scaled.recycle()
+                        val b64 = Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
+                        if (b64.length <= 120_000) thumbB64 = b64
+                    }
+                }
+                runCatching { retriever.release() }
+            }
+            Result.success(
+                PickedMediaMeta(
+                    fileName = displayName,
+                    mimeType = mimeType,
+                    sizeBytes = sizeBytes,
+                    durationSec = durationSec,
+                    thumbnailBase64 = thumbB64
+                )
+            )
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    fun openLocalFile(context: Context, file: File, mimeType: String): Result<Unit> {
+        return try {
+            val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+            val intent = Intent(Intent.ACTION_VIEW).apply {
+                setDataAndType(uri, mimeType.ifBlank { "*/*" })
+                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            context.startActivity(Intent.createChooser(intent, "Open ${file.name}"))
+            Result.success(Unit)
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
 
     fun decodeBase64ToImageBitmap(base64: String): ImageBitmap? {
         if (base64.isBlank()) return null
@@ -132,9 +264,6 @@ object ChatgramMediaHelper {
 
             if (bytes.isEmpty()) {
                 return Result.failure(IllegalArgumentException("Selected file is empty."))
-            }
-            if (bytes.size > maxRawBytes) {
-                return Result.failure(IllegalArgumentException("File exceeds 300 KB cloud limit. Choose a smaller document."))
             }
             val base64 = Base64.encodeToString(bytes, Base64.NO_WRAP)
             Result.success(PickedFilePayload(displayName, mimeType, base64, bytes.size))

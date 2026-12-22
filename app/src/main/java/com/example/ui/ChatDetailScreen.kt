@@ -63,12 +63,14 @@ import androidx.compose.material.icons.filled.ScheduleSend
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Timer
+import androidx.compose.material.icons.filled.VideoLibrary
 import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.material.icons.filled.Wallpaper
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -138,10 +140,13 @@ fun ChatDetailScreen(
     wallpaper: ChatWallpaper,
     isPeerBlocked: Boolean,
     messagesState: UiState<List<ChatMessage>>,
+    uploadProgress: UploadProgressState? = null,
     onBack: () -> Unit,
     onSendMessage: (ChatRoom, String, ChatMessage?, Timestamp?) -> Unit,
     onSendScheduledNow: (ChatRoom, ChatMessage) -> Unit,
     onSendMediaMessage: (ChatRoom, String, String, String, String, String, Long, ChatMessage?, Boolean) -> Unit,
+    onSendFileOrVideoUri: (ChatRoom, Uri, Boolean, String, ChatMessage?) -> Unit,
+    onDownloadChunkedMedia: (String, ChatMessage, (File) -> Unit) -> Unit,
     onMarkViewOnceViewed: (String, ChatMessage) -> Unit,
     onEditMessage: (ChatRoom, ChatMessage, String, Boolean) -> Unit,
     onToggleReaction: (String, ChatMessage, String) -> Unit,
@@ -190,6 +195,9 @@ fun ChatDetailScreen(
     var messageSearchQuery by remember { mutableStateOf("") }
     var fullscreenImageBase64 by remember { mutableStateOf<String?>(null) }
     var fullscreenViewOnceMessage by remember { mutableStateOf<ChatMessage?>(null) }
+    var fullscreenVideoPayload by remember { mutableStateOf<Triple<File, String, String>?>(null) }
+    var pendingCameraAction by remember { mutableStateOf<String?>(null) }
+    var pendingCameraCaptureUri by remember { mutableStateOf<Uri?>(null) }
     var showContactDpDialog by remember { mutableStateOf(false) }
 
     val voiceRecorder = remember(context) { VoiceNoteRecorder(context) }
@@ -262,33 +270,111 @@ fun ChatDetailScreen(
         }
     }
 
+    val videoPickerLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickVisualMedia()
+    ) { uri: Uri? ->
+        val targetRoom = room ?: return@rememberLauncherForActivityResult
+        if (uri != null) {
+            val caption = draft.trim()
+            draft = ""
+            val reply = replyingTo
+            replyingTo = null
+            onSendFileOrVideoUri(targetRoom, uri, true, caption, reply)
+        }
+    }
+
+    val takePictureLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.TakePicture()
+    ) { saved ->
+        val targetRoom = room
+        val uri = pendingCameraCaptureUri
+        pendingCameraCaptureUri = null
+        if (saved && targetRoom != null && uri != null) {
+            val isViewOnce = pendingViewOncePhoto
+            pendingViewOncePhoto = false
+            scope.launch {
+                val res = withContext(Dispatchers.IO) {
+                    ChatgramMediaHelper.compressImageUriToBase64(context, uri, maxDimension = 960)
+                }
+                res.onSuccess { b64 ->
+                    val caption = draft.trim().ifBlank { if (isViewOnce) "View-Once Photo" else "Photo" }
+                    draft = ""
+                    val reply = replyingTo
+                    replyingTo = null
+                    onSendMediaMessage(targetRoom, caption, "image", b64, "photo.jpg", "image/jpeg", 0L, reply, isViewOnce)
+                }.onFailure {
+                    onNotify(it.localizedMessage ?: "Could not process captured photo")
+                }
+            }
+        }
+    }
+
+    val captureVideoLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CaptureVideo()
+    ) { saved ->
+        val targetRoom = room
+        val uri = pendingCameraCaptureUri
+        pendingCameraCaptureUri = null
+        if (saved && targetRoom != null && uri != null) {
+            val caption = draft.trim()
+            draft = ""
+            val reply = replyingTo
+            replyingTo = null
+            onSendFileOrVideoUri(targetRoom, uri, true, caption, reply)
+        }
+    }
+
+    val cameraPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestMultiplePermissions()
+    ) { results ->
+        val camOk = results[Manifest.permission.CAMERA] == true ||
+            ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+        val micOk = results[Manifest.permission.RECORD_AUDIO] == true ||
+            ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+        val action = pendingCameraAction
+        pendingCameraAction = null
+        val targetRoom = room
+        when (action) {
+            "take_photo" -> {
+                if (camOk) {
+                    runCatching {
+                        val uri = ChatgramMediaHelper.createCameraCaptureUri(context, isVideo = false)
+                        pendingCameraCaptureUri = uri
+                        takePictureLauncher.launch(uri)
+                    }.onFailure { onNotify("Could not open camera") }
+                } else {
+                    onNotify("Camera permission denied. Enable it in App Settings.")
+                }
+            }
+            "record_video" -> {
+                if (camOk && micOk) {
+                    runCatching {
+                        val uri = ChatgramMediaHelper.createCameraCaptureUri(context, isVideo = true)
+                        pendingCameraCaptureUri = uri
+                        captureVideoLauncher.launch(uri)
+                    }.onFailure { onNotify("Could not open video camera") }
+                } else {
+                    onNotify("Camera & Microphone permissions are required to record video.")
+                }
+            }
+            "video_call" -> {
+                if (camOk && micOk && targetRoom != null) {
+                    onStartCall(targetRoom, "video")
+                } else {
+                    onNotify("Enable Camera & Microphone permissions in App Settings for video calls.")
+                }
+            }
+        }
+    }
+
     val filePickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
     ) { uri: Uri? ->
         val targetRoom = room ?: return@rememberLauncherForActivityResult
         if (uri != null) {
-            scope.launch {
-                val res = withContext(Dispatchers.IO) {
-                    ChatgramMediaHelper.readDocumentUriToBase64(context, uri)
-                }
-                res.onSuccess { payload ->
-                    val reply = replyingTo
-                    replyingTo = null
-                    onSendMediaMessage(
-                        targetRoom,
-                        payload.fileName,
-                        "file",
-                        payload.base64,
-                        payload.fileName,
-                        payload.mimeType,
-                        0L,
-                        reply,
-                        false
-                    )
-                }.onFailure {
-                    onNotify(it.localizedMessage ?: "Could not attach document")
-                }
-            }
+            val reply = replyingTo
+            replyingTo = null
+            onSendFileOrVideoUri(targetRoom, uri, false, "", reply)
         }
     }
 
@@ -478,7 +564,18 @@ fun ChatDetailScreen(
                         IconButton(onClick = { onStartCall(room, "audio") }) {
                             Icon(Icons.Filled.Call, contentDescription = "Voice Call")
                         }
-                        IconButton(onClick = { onStartCall(room, "video") }) {
+                        IconButton(onClick = {
+                            val camOk = ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+                            val micOk = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+                            if (camOk && micOk) {
+                                onStartCall(room, "video")
+                            } else {
+                                pendingCameraAction = "video_call"
+                                cameraPermissionLauncher.launch(
+                                    arrayOf(Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO)
+                                )
+                            }
+                        }) {
                             Icon(Icons.Filled.Videocam, contentDescription = "Video Call")
                         }
                     }
@@ -780,6 +877,11 @@ fun ChatDetailScreen(
                                                 onSelectToggle = {
                                                     selectedMessageId = if (showActions) null else msg.id
                                                 },
+                                                onCopy = {
+                                                    clipboard.setText(AnnotatedString(msg.text))
+                                                    onNotify("Copied to clipboard")
+                                                    selectedMessageId = null
+                                                },
                                                 onReply = {
                                                     editingMessage = null
                                                     replyingTo = msg
@@ -827,14 +929,37 @@ fun ChatDetailScreen(
                                                         playingVoiceId = activeId
                                                     }
                                                 },
+                                                onOpenVideo = { videoMsg ->
+                                                    val cid = room?.id ?: return@MessageBubbleItem
+                                                    onDownloadChunkedMedia(cid, videoMsg) { file ->
+                                                        fullscreenVideoPayload = Triple(
+                                                            file,
+                                                            videoMsg.fileName.ifBlank { "Video" },
+                                                            videoMsg.mimeType.ifBlank { "video/mp4" }
+                                                        )
+                                                    }
+                                                },
                                                 onOpenFile = {
-                                                    ChatgramMediaHelper.openFileFromBase64(
-                                                        context = context,
-                                                        fileName = msg.fileName.ifBlank { "attachment" },
-                                                        mimeType = msg.mimeType,
-                                                        base64 = msg.mediaBase64
-                                                    ).onFailure {
-                                                        onNotify("No app available to open ${msg.fileName}")
+                                                    val cid = room?.id ?: return@MessageBubbleItem
+                                                    if (msg.mediaChunkCount > 0L) {
+                                                        onDownloadChunkedMedia(cid, msg) { file ->
+                                                            ChatgramMediaHelper.openLocalFile(
+                                                                context = context,
+                                                                file = file,
+                                                                mimeType = msg.mimeType
+                                                            ).onFailure {
+                                                                onNotify("No app available to open ${msg.fileName}")
+                                                            }
+                                                        }
+                                                    } else {
+                                                        ChatgramMediaHelper.openFileFromBase64(
+                                                            context = context,
+                                                            fileName = msg.fileName.ifBlank { "attachment" },
+                                                            mimeType = msg.mimeType,
+                                                            base64 = msg.mediaBase64
+                                                        ).onFailure {
+                                                            onNotify("No app available to open ${msg.fileName}")
+                                                        }
                                                     }
                                                 }
                                             )
@@ -876,6 +1001,43 @@ fun ChatDetailScreen(
                                     .fillMaxWidth()
                                     .padding(horizontal = 10.dp, vertical = 8.dp)
                             ) {
+                                AnimatedVisibility(visible = uploadProgress != null) {
+                                    uploadProgress?.let { prog ->
+                                        Surface(
+                                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f),
+                                            shape = RoundedCornerShape(14.dp),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(bottom = 8.dp)
+                                        ) {
+                                            Column(
+                                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                                            ) {
+                                                Text(
+                                                    text = if (prog.totalBytes > 0L) {
+                                                        "${prog.fileName} · ${(prog.fraction * 100).toInt()}%"
+                                                    } else {
+                                                        "${prog.fileName}…"
+                                                    },
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis
+                                                )
+                                                if (prog.totalBytes > 0L) {
+                                                    LinearProgressIndicator(
+                                                        progress = { prog.fraction },
+                                                        modifier = Modifier.fillMaxWidth()
+                                                    )
+                                                } else {
+                                                    LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+
                                 AnimatedVisibility(visible = editingMessage != null) {
                                     editingMessage?.let { target ->
                                         Surface(
@@ -1051,13 +1213,63 @@ fun ChatDetailScreen(
                                                 onDismissRequest = { photoMenuExpanded = false }
                                             ) {
                                                 DropdownMenuItem(
-                                                    text = { Text("Send Photo") },
+                                                    text = { Text("Take Photo (Camera)") },
+                                                    leadingIcon = { Icon(Icons.Filled.PhotoCamera, contentDescription = null) },
+                                                    onClick = {
+                                                        photoMenuExpanded = false
+                                                        pendingViewOncePhoto = false
+                                                        val camOk = ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+                                                        if (camOk) {
+                                                            runCatching {
+                                                                val uri = ChatgramMediaHelper.createCameraCaptureUri(context, isVideo = false)
+                                                                pendingCameraCaptureUri = uri
+                                                                takePictureLauncher.launch(uri)
+                                                            }.onFailure { onNotify("Could not open camera") }
+                                                        } else {
+                                                            pendingCameraAction = "take_photo"
+                                                            cameraPermissionLauncher.launch(arrayOf(Manifest.permission.CAMERA))
+                                                        }
+                                                    }
+                                                )
+                                                DropdownMenuItem(
+                                                    text = { Text("Record Video (Camera)") },
+                                                    leadingIcon = { Icon(Icons.Filled.Videocam, contentDescription = null) },
+                                                    onClick = {
+                                                        photoMenuExpanded = false
+                                                        val camOk = ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
+                                                        val micOk = ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+                                                        if (camOk && micOk) {
+                                                            runCatching {
+                                                                val uri = ChatgramMediaHelper.createCameraCaptureUri(context, isVideo = true)
+                                                                pendingCameraCaptureUri = uri
+                                                                captureVideoLauncher.launch(uri)
+                                                            }.onFailure { onNotify("Could not open video camera") }
+                                                        } else {
+                                                            pendingCameraAction = "record_video"
+                                                            cameraPermissionLauncher.launch(
+                                                                arrayOf(Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO)
+                                                            )
+                                                        }
+                                                    }
+                                                )
+                                                DropdownMenuItem(
+                                                    text = { Text("Send Photo (Gallery)") },
                                                     leadingIcon = { Icon(Icons.Filled.PhotoCamera, contentDescription = null) },
                                                     onClick = {
                                                         photoMenuExpanded = false
                                                         pendingViewOncePhoto = false
                                                         photoPickerLauncher.launch(
                                                             PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                                                        )
+                                                    }
+                                                )
+                                                DropdownMenuItem(
+                                                    text = { Text("Send Video (Gallery)") },
+                                                    leadingIcon = { Icon(Icons.Filled.VideoLibrary, contentDescription = null) },
+                                                    onClick = {
+                                                        photoMenuExpanded = false
+                                                        videoPickerLauncher.launch(
+                                                            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)
                                                         )
                                                     }
                                                 )
@@ -1221,6 +1433,18 @@ fun ChatDetailScreen(
             base64 = viewOnceMsg.mediaBase64,
             subtitle = "1️⃣ View-Once Photo",
             onDismiss = { fullscreenViewOnceMessage = null }
+        )
+    }
+
+    fullscreenVideoPayload?.let { (file, label, mime) ->
+        FullScreenVideoDialog(
+            videoFile = file,
+            title = label,
+            onOpenExternal = {
+                ChatgramMediaHelper.openLocalFile(context, file, mime)
+                    .onFailure { onNotify("No video player found for $label") }
+            },
+            onDismiss = { fullscreenVideoPayload = null }
         )
     }
 
