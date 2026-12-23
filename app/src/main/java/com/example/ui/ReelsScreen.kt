@@ -283,23 +283,32 @@ fun ReelsScreen(
                     }
                 } else {
                     val pagerState = rememberPagerState(pageCount = { reels.size })
-                    val settledReel = reels.getOrNull(pagerState.settledPage)
-                    val activeVideoId = settledReel?.videoId
-                    val nextReel = if (!dataSaverEnabled) reels.getOrNull(pagerState.settledPage + 1) else null
+                    val activeIndex = pagerState.currentPage.coerceIn(0, reels.lastIndex)
+                    val activeReel = reels.getOrNull(activeIndex)
+                    val activeVideoId = activeReel?.videoId
 
                     var isPaused by remember(activeVideoId) { mutableStateOf(false) }
                     var manualPlayKick by remember(activeVideoId) { mutableStateOf(0) }
                     var readyVideoIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+                    var prebufferedVideoIds by remember { mutableStateOf<Set<String>>(emptySet()) }
                     var loadedVideoIds by remember { mutableStateOf<Set<String>>(emptySet()) }
                     var forceRevealVideoIds by remember { mutableStateOf<Set<String>>(emptySet()) }
                     var errorByVideoId by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
                     var timedOutVideoIds by remember { mutableStateOf<Set<String>>(emptySet()) }
                     var reloadNonceByVideo by remember { mutableStateOf<Map<String, Int>>(emptyMap()) }
 
-                    val allowPreload = activeVideoId != null && (activeVideoId in readyVideoIds || activeVideoId in loadedVideoIds)
-                    val preloadVideoId = if (allowPreload) nextReel?.videoId?.takeIf { it != activeVideoId } else null
+                    val allowPreload = !dataSaverEnabled && activeVideoId != null &&
+                        (activeVideoId in readyVideoIds || activeVideoId in loadedVideoIds || activeVideoId in prebufferedVideoIds)
+                    val preloadIds = if (allowPreload) {
+                        listOfNotNull(
+                            reels.getOrNull(activeIndex + 1)?.videoId,
+                            reels.getOrNull(activeIndex + 2)?.videoId
+                        ).filter { it != activeVideoId }.distinct()
+                    } else {
+                        emptyList()
+                    }
 
-                    val isVideoReady = activeVideoId != null && activeVideoId in readyVideoIds
+                    val isVideoReady = activeVideoId != null && (activeVideoId in readyVideoIds || activeVideoId in prebufferedVideoIds)
                     val pageLoaded = activeVideoId != null && activeVideoId in loadedVideoIds
                     val forceRevealPlayer = activeVideoId != null && activeVideoId in forceRevealVideoIds
                     val loadError = activeVideoId?.let { errorByVideoId[it] }
@@ -309,6 +318,7 @@ fun ReelsScreen(
                     val listSignature = remember(reels) { reels.take(3).joinToString(",") { it.videoId } }
                     LaunchedEffect(listSignature) {
                         readyVideoIds = emptySet()
+                        prebufferedVideoIds = emptySet()
                         loadedVideoIds = emptySet()
                         forceRevealVideoIds = emptySet()
                         errorByVideoId = emptyMap()
@@ -326,7 +336,7 @@ fun ReelsScreen(
                     LaunchedEffect(activeVideoId, pageLoaded, isVideoReady, loadError) {
                         val id = activeVideoId ?: return@LaunchedEffect
                         if (pageLoaded && !isVideoReady && loadError == null) {
-                            delay(2_200L)
+                            delay(650L)
                             forceRevealVideoIds = forceRevealVideoIds + id
                         }
                     }
@@ -336,7 +346,7 @@ fun ReelsScreen(
                         if (!pageLoaded && !isVideoReady && loadError == null) {
                             timedOutVideoIds = timedOutVideoIds - id
                             delay(8_500L)
-                            if (id !in loadedVideoIds && id !in readyVideoIds && errorByVideoId[id] == null) {
+                            if (id !in loadedVideoIds && id !in readyVideoIds && id !in prebufferedVideoIds && errorByVideoId[id] == null) {
                                 timedOutVideoIds = timedOutVideoIds + id
                             }
                         }
@@ -348,7 +358,7 @@ fun ReelsScreen(
                         }
                     }
 
-                    // Opaque separator sits between preload WebView (zIndex 0f) and active WebView (zIndex 1f).
+                    // Opaque separator sits between preload WebViews (zIndex 0f) and active WebView (zIndex 1f).
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
@@ -356,11 +366,11 @@ fun ReelsScreen(
                             .background(Color(0xFF06080E))
                     )
 
-                    // 2-slot WebView pool hosted OUTSIDE VerticalPager in a single keyed loop so Compose
-                    // promotes the preloaded WebView to active without destroying or reloading it on swipe.
-                    val slotVideos = remember(preloadVideoId, activeVideoId) {
+                    // Multi-slot WebView pool hosted OUTSIDE VerticalPager in a single keyed loop so Compose
+                    // promotes preloaded WebViews to active instantaneously without reloading on swipe.
+                    val slotVideos = remember(preloadIds, activeVideoId) {
                         buildList {
-                            if (preloadVideoId != null) add(preloadVideoId to true)
+                            preloadIds.forEach { add(it to true) }
                             if (activeVideoId != null) add(activeVideoId to false)
                         }
                     }
@@ -374,6 +384,12 @@ fun ReelsScreen(
                                 isPreloading = isPreloadSlot,
                                 playKick = if (isPreloadSlot) 0 else manualPlayKick,
                                 onPageLoaded = { loadedVideoIds = loadedVideoIds + slotVideoId },
+                                onVideoPrebuffered = {
+                                    errorByVideoId = errorByVideoId - slotVideoId
+                                    timedOutVideoIds = timedOutVideoIds - slotVideoId
+                                    loadedVideoIds = loadedVideoIds + slotVideoId
+                                    prebufferedVideoIds = prebufferedVideoIds + slotVideoId
+                                },
                                 onVideoPlaying = {
                                     errorByVideoId = errorByVideoId - slotVideoId
                                     timedOutVideoIds = timedOutVideoIds - slotVideoId
@@ -381,7 +397,7 @@ fun ReelsScreen(
                                     readyVideoIds = readyVideoIds + slotVideoId
                                 },
                                 onLoadError = { message ->
-                                    if (slotVideoId !in readyVideoIds) {
+                                    if (slotVideoId !in readyVideoIds && slotVideoId !in prebufferedVideoIds) {
                                         errorByVideoId = errorByVideoId + (slotVideoId to message)
                                     }
                                 },
@@ -402,7 +418,7 @@ fun ReelsScreen(
                             .testTag("reels_vertical_pager")
                     ) { pageIndex ->
                         val reel = reels[pageIndex]
-                        val isActivePage = pagerState.settledPage == pageIndex && sharingReel == null
+                        val isActivePage = pagerState.currentPage == pageIndex && sharingReel == null
                         val isLiked = reel.videoId in likedReelIds
                         val isSaved = reel.videoId in savedReelIds
 
@@ -428,6 +444,7 @@ fun ReelsScreen(
                                 timedOutVideoIds = timedOutVideoIds - id
                                 loadedVideoIds = loadedVideoIds - id
                                 forceRevealVideoIds = forceRevealVideoIds - id
+                                prebufferedVideoIds = prebufferedVideoIds - id
                                 readyVideoIds = readyVideoIds - id
                                 reloadNonceByVideo = reloadNonceByVideo + (id to ((reloadNonceByVideo[id] ?: 0) + 1))
                             },
@@ -1337,6 +1354,7 @@ private fun YouTubeReelWebView(
     isPreloading: Boolean = false,
     playKick: Int,
     onPageLoaded: () -> Unit,
+    onVideoPrebuffered: () -> Unit = {},
     onVideoPlaying: () -> Unit,
     onLoadError: (String) -> Unit,
     modifier: Modifier = Modifier
@@ -1471,233 +1489,304 @@ private fun YouTubeReelWebView(
                         }
                     }
 
+                    override fun onPageCommitVisible(view: WebView?, url: String?) {
+                        super.onPageCommitVisible(view, url)
+                        if (url?.contains("youtube") == true) {
+                            view?.evaluateJavascript(
+                                "(function(){try{if(!document.getElementById('chato-shorts-css')){var st=document.createElement('style');st.id='chato-shorts-css';st.innerHTML='html,body,#player-container-id,#movie_player,.html5-video-player,.html5-video-container{background:transparent!important;}ytm-mobile-topbar-renderer,ytm-pivot-bar-renderer,#header-bar,.mobile-topbar-header,ytm-upsell-dialog-renderer,ytm-bottom-sheet-renderer,.open-app-button,ytm-reel-player-overlay-renderer,reel-player-overlay-renderer,.reel-player-overlay-main-content,.reel-player-overlay-actions,ytm-reel-action-bar-view-model,reel-action-bar-view-model,ytm-reel-player-header-renderer,reel-player-header-renderer,.reel-player-header,.reel-player-footer,ytm-reel-metapanel-view-model,ytm-reel-channel-bar-view-model,ytm-subscribe-button-renderer,like-button-view-model,ytm-shorts-player-controls,shorts-player-controls,ytm-shorts-header-renderer,.YtmReelPlayerHeaderRenderer,.ytp-caption-window-container,.caption-window,.ytp-unmute,.ytm-unmute-button,ytm-shorts-unmute-button-renderer,[class*=\"unmute\" i],[aria-label*=\"unmute\" i],.ytp-chrome-top,.ytp-chrome-bottom,.ytp-watermark,.ytp-cued-thumbnail-overlay,.ytp-spinner{display:none!important;visibility:hidden!important;opacity:0!important;pointer-events:none!important;}';(document.head||document.documentElement).appendChild(st);}}catch(e){}})();",
+                                null
+                            )
+                        }
+                    }
+
                     override fun onPageFinished(view: WebView?, url: String?) {
                         super.onPageFinished(view, url)
                         if (url?.contains("youtube") == true) {
                             post { onPageLoaded() }
                             val cleanCssAndPlayJs = """
                                 (function(){
-                                  window.__chatoReported = false;
-                                  window.__chatoPreloading = ${if (latestPreloadingState.value) "true" else "false"};
-                                  window.__chatoMuted = ${if (latestMutedState.value) "true" else "false"};
-                                  window.__chatoPaused = ${if (latestPausedState.value) "true" else "false"};
-                                  window.__chatoPrebuffered = false;
-                                  if (!document.getElementById('chato-shorts-css')) {
-                                    var st = document.createElement('style');
-                                    st.id = 'chato-shorts-css';
-                                    st.innerHTML = 'html,body,#player-container-id,#movie_player,.html5-video-player,.html5-video-container{background:transparent!important;}ytm-mobile-topbar-renderer,ytm-pivot-bar-renderer,#header-bar,.mobile-topbar-header,ytm-upsell-dialog-renderer,ytm-bottom-sheet-renderer,.open-app-button,ytm-reel-player-overlay-renderer,reel-player-overlay-renderer,.reel-player-overlay-main-content,.reel-player-overlay-actions,ytm-reel-action-bar-view-model,reel-action-bar-view-model,ytm-reel-player-header-renderer,reel-player-header-renderer,.reel-player-header,.reel-player-footer,ytm-reel-metapanel-view-model,ytm-reel-channel-bar-view-model,ytm-subscribe-button-renderer,like-button-view-model,ytm-shorts-player-controls,.YtmReelPlayerHeaderRenderer,.ytp-caption-window-container,.caption-window,.ytp-unmute,.ytm-unmute-button,ytm-shorts-unmute-button-renderer,[class*="unmute" i],[aria-label*="unmute" i],[aria-label*="Unmute"],.ytp-chrome-top,.ytp-chrome-bottom,.ytp-watermark,.ytp-cued-thumbnail-overlay,.ytp-spinner{display:none!important;visibility:hidden!important;opacity:0!important;pointer-events:none!important;}';
-                                    document.head.appendChild(st);
-                                  }
-                                  function applyAudioToPlayer(m) {
-                                    var mp = document.getElementById('movie_player');
-                                    if (!m) {
-                                      var ub = document.querySelector('.ytp-unmute, .ytm-unmute-button, ytm-shorts-unmute-button-renderer button, button[aria-label*="unmute" i]');
-                                      if (ub && ub.click && ub.dataset.chatoClicked !== '1') {
-                                        ub.dataset.chatoClicked = '1';
-                                        try { ub.click(); } catch (e) {}
-                                      }
-                                    }
-                                    if (mp) {
+                                  try {
+                                    window.__chatoReported = false;
+                                    window.__chatoPreloading = ${if (latestPreloadingState.value) "true" else "false"};
+                                    window.__chatoMuted = ${if (latestMutedState.value) "true" else "false"};
+                                    window.__chatoPaused = ${if (latestPausedState.value) "true" else "false"};
+                                    window.__chatoPrebuffered = false;
+                                    function ensureStyleTag() {
                                       try {
-                                        if (m && typeof mp.mute === 'function') mp.mute();
-                                        else if (!m && typeof mp.unMute === 'function') {
-                                          mp.unMute();
-                                          if (typeof mp.setVolume === 'function') mp.setVolume(100);
+                                        if (!document.getElementById('chato-shorts-css')) {
+                                          var st = document.createElement('style');
+                                          st.id = 'chato-shorts-css';
+                                          st.innerHTML = 'html,body,#player-container-id,#movie_player,.html5-video-player,.html5-video-container{background:transparent!important;}ytm-mobile-topbar-renderer,ytm-pivot-bar-renderer,#header-bar,.mobile-topbar-header,ytm-upsell-dialog-renderer,ytm-bottom-sheet-renderer,.open-app-button,ytm-reel-player-overlay-renderer,reel-player-overlay-renderer,.reel-player-overlay-main-content,.reel-player-overlay-actions,ytm-reel-action-bar-view-model,reel-action-bar-view-model,ytm-reel-player-header-renderer,reel-player-header-renderer,.reel-player-header,.reel-player-footer,ytm-reel-metapanel-view-model,ytm-reel-channel-bar-view-model,ytm-subscribe-button-renderer,like-button-view-model,ytm-shorts-player-controls,shorts-player-controls,ytm-shorts-header-renderer,.YtmReelPlayerHeaderRenderer,.ytp-caption-window-container,.caption-window,.ytp-unmute,.ytm-unmute-button,ytm-shorts-unmute-button-renderer,[class*="unmute" i],[aria-label*="unmute" i],.ytp-chrome-top,.ytp-chrome-bottom,.ytp-watermark,.ytp-cued-thumbnail-overlay,.ytp-spinner{display:none!important;visibility:hidden!important;opacity:0!important;pointer-events:none!important;}';
+                                          (document.head || document.documentElement).appendChild(st);
                                         }
                                       } catch (e) {}
                                     }
-                                    document.querySelectorAll('video').forEach(function(v){
-                                      v.muted = !!m;
-                                      if (!m && v.volume < 0.9) v.volume = 1.0;
-                                    });
-                                  }
-                                  function hideDynamicOverlays() {
-                                    var selectors = 'ytm-reel-player-overlay-renderer,reel-player-overlay-renderer,.reel-player-overlay-main-content,ytm-mobile-topbar-renderer,ytm-pivot-bar-renderer,ytm-subscribe-button-renderer,.ytp-caption-window-container,.caption-window,.ytp-unmute,.ytm-unmute-button,ytm-shorts-unmute-button-renderer,[class*="unmute" i],[aria-label*="unmute" i],.ytp-chrome-top,.ytp-watermark';
-                                    document.querySelectorAll(selectors).forEach(function(el){
-                                      if (!el.querySelector('video')) {
-                                        el.style.setProperty('display', 'none', 'important');
-                                        el.style.setProperty('visibility', 'hidden', 'important');
-                                        el.style.setProperty('opacity', '0', 'important');
-                                      }
-                                    });
-                                    document.querySelectorAll('button,[role="button"],ytm-logo').forEach(function(btn){
-                                      if (btn.querySelector('video')) return;
-                                      var txt = ((btn.innerText || '') + ' ' + (btn.getAttribute('aria-label') || '')).toLowerCase();
-                                      if (txt.indexOf('unmute') !== -1 || txt === 'subscribe' || txt.indexOf('open app') !== -1 || btn.tagName === 'YTM-LOGO') {
-                                        var host = btn.closest('ytm-reel-player-overlay-renderer,reel-player-overlay-renderer,ytm-mobile-topbar-renderer,ytm-subscribe-button-renderer') || btn;
-                                        if (host && !host.querySelector('video')) {
-                                          host.style.setProperty('display', 'none', 'important');
-                                        }
-                                      }
-                                    });
-                                  }
-                                  window.chatoSetMuted = function(m) {
-                                    window.__chatoMuted = !!m;
-                                    applyAudioToPlayer(!!m);
-                                    hideDynamicOverlays();
-                                  };
-                                  window.chatoSetPaused = function(p) {
-                                    window.__chatoPaused = !!p;
-                                    var mp = document.getElementById('movie_player');
-                                    if (mp) {
+                                    ensureStyleTag();
+
+                                    // Walk up from the active <video> and hide EVERY non-video sibling at every level
+                                    // so zero YouTube buttons (top mute icon, YouTube logo, captions, likes, subscribe) ever show.
+                                    function isolateVideoOnly() {
                                       try {
-                                        if (p && typeof mp.pauseVideo === 'function') mp.pauseVideo();
-                                        else if (!p && typeof mp.playVideo === 'function') mp.playVideo();
-                                      } catch (e) {}
-                                    }
-                                    document.querySelectorAll('video').forEach(function(v){
-                                      if (p) v.pause();
-                                      else v.play().catch(function(){});
-                                    });
-                                  };
-                                  window.chatoSyncState = function(preloading, muted, paused) {
-                                    var wasPreloading = window.__chatoPreloading;
-                                    window.__chatoPreloading = !!preloading;
-                                    window.__chatoMuted = !!muted;
-                                    window.__chatoPaused = !!paused;
-                                    if (!preloading && wasPreloading) {
-                                      document.querySelectorAll('video').forEach(function(v){
-                                        if (v.currentTime > 0.25 && v.readyState >= 2) {
-                                          try { v.currentTime = 0; } catch (e) {}
-                                        }
-                                      });
-                                    }
-                                    applyAudioToPlayer(!!muted || !!preloading);
-                                    if (!preloading) {
-                                      window.chatoSetPaused(!!paused);
-                                    }
-                                    hideDynamicOverlays();
-                                    bindVideos();
-                                  };
-                                  window.chatoKickPlay = function() {
-                                    window.__chatoPreloading = false;
-                                    window.__chatoPaused = false;
-                                    applyAudioToPlayer(window.__chatoMuted);
-                                    window.chatoSetPaused(false);
-                                    var btn = document.querySelector('.ytp-large-play-button, button[aria-label="Play"]');
-                                    if (btn && btn.click) { try { btn.click(); } catch (e) {} }
-                                  };
-                                  function ensureVideoVisible(v) {
-                                    if (!v || v.videoWidth <= 0) return;
-                                    v.style.opacity = '1';
-                                    v.style.visibility = 'visible';
-                                    v.style.display = 'block';
-                                    var r = v.getBoundingClientRect();
-                                    if (r.width < 120 || r.height < 120 || r.bottom <= 0 || r.top >= window.innerHeight) {
-                                      v.style.position = 'fixed';
-                                      v.style.top = '0';
-                                      v.style.left = '0';
-                                      v.style.width = '100vw';
-                                      v.style.height = '100vh';
-                                      v.style.objectFit = 'contain';
-                                      v.style.zIndex = '2';
-                                    }
-                                  }
-                                  function notifyReadyIfPlaying(v) {
-                                    if (!v) return;
-                                    ensureVideoVisible(v);
-                                    if (window.__chatoPreloading) {
-                                      if (v.readyState >= 2 && v.videoWidth > 0 && !window.__chatoPrebuffered) {
-                                        window.__chatoPrebuffered = true;
-                                        var mp = document.getElementById('movie_player');
-                                        if (mp && typeof mp.pauseVideo === 'function') { try { mp.pauseVideo(); } catch (e) {} }
-                                        v.pause();
-                                        try { v.currentTime = 0; } catch (e) {}
-                                      }
-                                      return;
-                                    }
-                                    if (window.__chatoReported) return;
-                                    if (!v.paused && v.videoWidth > 0 && (v.currentTime > 0.0 || v.readyState >= 2)) {
-                                      window.__chatoReported = true;
-                                      if (window.ChatoBridge) window.ChatoBridge.onPlaying();
-                                    }
-                                  }
-                                  function bindVideos() {
-                                    hideDynamicOverlays();
-                                    var mp = document.getElementById('movie_player');
-                                    var effectiveMuted = window.__chatoPreloading || window.__chatoMuted;
-                                    var shouldBufferPreload = window.__chatoPreloading && !window.__chatoPrebuffered;
-                                    var shouldPlayNow = (!window.__chatoPreloading && !window.__chatoPaused) || shouldBufferPreload;
-                                    if (mp) {
-                                      try {
-                                        if (shouldPlayNow && typeof mp.getPlayerState === 'function' && mp.getPlayerState() !== 1 && typeof mp.playVideo === 'function') {
-                                          mp.playVideo();
-                                        }
-                                        if (!effectiveMuted && !window.__chatoPaused && typeof mp.isMuted === 'function' && mp.isMuted()) {
-                                          mp.unMute();
-                                          if (typeof mp.setVolume === 'function') mp.setVolume(100);
-                                        } else if (effectiveMuted && typeof mp.isMuted === 'function' && !mp.isMuted()) {
-                                          mp.mute();
-                                        }
-                                      } catch (e) {}
-                                    }
-                                    document.querySelectorAll('video').forEach(function(v){
-                                      v.loop = true;
-                                      if (v.muted !== effectiveMuted) {
-                                        v.muted = effectiveMuted;
-                                      }
-                                      if (!effectiveMuted && v.volume < 0.9) v.volume = 1.0;
-                                      if (!v.dataset.chatoBound) {
-                                        v.dataset.chatoBound = '1';
-                                        v.addEventListener('playing', function(){ notifyReadyIfPlaying(v); });
-                                        v.addEventListener('timeupdate', function(){ notifyReadyIfPlaying(v); });
-                                        v.addEventListener('canplay', function(){ notifyReadyIfPlaying(v); });
-                                        v.addEventListener('volumechange', function(){
-                                          var m = window.__chatoPreloading || window.__chatoMuted;
-                                          if (v.muted !== m) {
-                                            v.muted = m;
-                                            if (!m) applyAudioToPlayer(false);
+                                        ensureStyleTag();
+                                        var videos = document.querySelectorAll('video');
+                                        if (!videos.length) return;
+                                        var activeVideo = null;
+                                        for (var i = 0; i < videos.length; i++) {
+                                          if (videos[i].videoWidth > 0 && !videos[i].paused) {
+                                            activeVideo = videos[i];
+                                            break;
                                           }
-                                        });
-                                      }
-                                      if (shouldPlayNow && v.paused && v.dataset.chatoPlayPending !== '1') {
-                                        v.dataset.chatoPlayPending = '1';
-                                        var p = v.play();
-                                        if (p && p.then) {
-                                          p.then(function(){
-                                            v.dataset.chatoPlayPending = '0';
-                                            if (!window.__chatoPreloading && !window.__chatoMuted) {
-                                              applyAudioToPlayer(false);
+                                        }
+                                        if (!activeVideo) {
+                                          for (var k = 0; k < videos.length; k++) {
+                                            if (videos[k].videoWidth > 0 || videos[k].readyState > 0 || videos[k].currentSrc) {
+                                              activeVideo = videos[k];
+                                              break;
                                             }
-                                            notifyReadyIfPlaying(v);
-                                          }).catch(function(){
-                                            v.muted = true;
-                                            v.play().then(function(){
+                                          }
+                                        }
+                                        if (!activeVideo) activeVideo = videos[0];
+                                        var cur = activeVideo;
+                                        while (cur && cur !== document.documentElement) {
+                                          var parent = cur.parentElement;
+                                          if (parent) {
+                                            var children = parent.children;
+                                            for (var j = 0; j < children.length; j++) {
+                                              var sib = children[j];
+                                              if (sib === cur) continue;
+                                              var tag = sib.tagName;
+                                              if (tag === 'SCRIPT' || tag === 'STYLE' || tag === 'LINK' || tag === 'TEMPLATE' || tag === 'META' || tag === 'TITLE') continue;
+                                              if (sib.contains(activeVideo)) continue;
+                                              sib.style.setProperty('opacity', '0', 'important');
+                                              sib.style.setProperty('visibility', 'hidden', 'important');
+                                              sib.style.setProperty('pointer-events', 'none', 'important');
+                                            }
+                                            cur = parent;
+                                          } else {
+                                            var root = cur.getRootNode && cur.getRootNode();
+                                            if (root && root.host) {
+                                              cur = root.host;
+                                            } else {
+                                              break;
+                                            }
+                                          }
+                                        }
+                                      } catch (e) {}
+                                    }
+
+                                    function applyAudioToPlayer(m) {
+                                      try {
+                                        var mp = document.getElementById('movie_player');
+                                        if (!m) {
+                                          var playerMuted = (mp && typeof mp.isMuted === 'function' && mp.isMuted());
+                                          var anyVideoMuted = false;
+                                          document.querySelectorAll('video').forEach(function(v){ if (v.muted) anyVideoMuted = true; });
+                                          if (playerMuted || anyVideoMuted) {
+                                            document.querySelectorAll('button,[role="button"]').forEach(function(ub){
+                                              if (ub.dataset.chatoUnmuteClicked === '1') return;
+                                              var lbl = ((ub.getAttribute('aria-label') || '') + ' ' + (ub.innerText || '') + ' ' + (ub.className || '')).toLowerCase();
+                                              if (lbl.indexOf('unmute') !== -1 || lbl.indexOf('audio muted') !== -1 || lbl.indexOf('sound off') !== -1) {
+                                                ub.dataset.chatoUnmuteClicked = '1';
+                                                try { ub.click(); } catch (e) {}
+                                              }
+                                            });
+                                          }
+                                        }
+                                        if (mp) {
+                                          if (m && typeof mp.mute === 'function') mp.mute();
+                                          else if (!m && typeof mp.unMute === 'function') {
+                                            mp.unMute();
+                                            if (typeof mp.setVolume === 'function') mp.setVolume(100);
+                                          }
+                                        }
+                                        document.querySelectorAll('video').forEach(function(v){
+                                          v.muted = !!m;
+                                          if (!m && v.volume < 0.9) v.volume = 1.0;
+                                        });
+                                      } catch (e) {}
+                                    }
+
+                                    window.chatoSetMuted = function(m) {
+                                      window.__chatoMuted = !!m;
+                                      applyAudioToPlayer(!!m);
+                                      isolateVideoOnly();
+                                    };
+
+                                    window.chatoSetPaused = function(p) {
+                                      window.__chatoPaused = !!p;
+                                      var mp = document.getElementById('movie_player');
+                                      if (mp) {
+                                        try {
+                                          if (p && typeof mp.pauseVideo === 'function') mp.pauseVideo();
+                                          else if (!p && typeof mp.playVideo === 'function') mp.playVideo();
+                                        } catch (e) {}
+                                      }
+                                      document.querySelectorAll('video').forEach(function(v){
+                                        if (p) v.pause();
+                                        else v.play().catch(function(){});
+                                      });
+                                    };
+
+                                    function startFastPoll() {
+                                      if (window.__chatoFastTimer) clearInterval(window.__chatoFastTimer);
+                                      var ticks = 0;
+                                      window.__chatoFastTimer = setInterval(function(){
+                                        ticks++;
+                                        bindVideos();
+                                        if ((window.__chatoReported && !window.__chatoPreloading) || (window.__chatoPrebuffered && window.__chatoPreloading) || ticks > 180) {
+                                          clearInterval(window.__chatoFastTimer);
+                                          window.__chatoFastTimer = null;
+                                        }
+                                      }, 80);
+                                    }
+
+                                    window.chatoSyncState = function(preloading, muted, paused) {
+                                      window.__chatoPreloading = !!preloading;
+                                      window.__chatoMuted = !!muted;
+                                      window.__chatoPaused = !!paused;
+                                      applyAudioToPlayer(!!muted || !!preloading);
+                                      if (!preloading) {
+                                        window.chatoSetPaused(!!paused);
+                                        startFastPoll();
+                                      }
+                                      isolateVideoOnly();
+                                      bindVideos();
+                                    };
+
+                                    window.chatoKickPlay = function() {
+                                      window.__chatoPreloading = false;
+                                      window.__chatoPaused = false;
+                                      applyAudioToPlayer(window.__chatoMuted);
+                                      window.chatoSetPaused(false);
+                                      var btn = document.querySelector('.ytp-large-play-button, button[aria-label="Play"]');
+                                      if (btn && btn.click) { try { btn.click(); } catch (e) {} }
+                                      startFastPoll();
+                                    };
+
+                                    function ensureVideoVisible(v) {
+                                      if (!v || v.videoWidth <= 0) return;
+                                      v.style.opacity = '1';
+                                      v.style.visibility = 'visible';
+                                      v.style.display = 'block';
+                                      var r = v.getBoundingClientRect();
+                                      if (r.width < 120 || r.height < 120 || r.bottom <= 0 || r.top >= window.innerHeight) {
+                                        v.style.position = 'fixed';
+                                        v.style.top = '0';
+                                        v.style.left = '0';
+                                        v.style.width = '100vw';
+                                        v.style.height = '100vh';
+                                        v.style.objectFit = 'contain';
+                                        v.style.zIndex = '2';
+                                      }
+                                    }
+
+                                    function notifyReadyIfPlaying(v) {
+                                      if (!v) return;
+                                      ensureVideoVisible(v);
+                                      isolateVideoOnly();
+                                      if (window.__chatoPreloading) {
+                                        if (v.readyState >= 2 && v.videoWidth > 0 && !window.__chatoPrebuffered) {
+                                          window.__chatoPrebuffered = true;
+                                          var mp = document.getElementById('movie_player');
+                                          if (mp && typeof mp.pauseVideo === 'function') { try { mp.pauseVideo(); } catch (e) {} }
+                                          v.pause();
+                                          if (window.ChatoBridge && window.ChatoBridge.onPrebuffered) {
+                                            window.ChatoBridge.onPrebuffered();
+                                          }
+                                        }
+                                        return;
+                                      }
+                                      if (window.__chatoReported) return;
+                                      if (!v.paused && v.videoWidth > 0 && (v.currentTime > 0.0 || v.readyState >= 2)) {
+                                        window.__chatoReported = true;
+                                        if (window.ChatoBridge) window.ChatoBridge.onPlaying();
+                                      }
+                                    }
+
+                                    function bindVideos() {
+                                      isolateVideoOnly();
+                                      var mp = document.getElementById('movie_player');
+                                      var effectiveMuted = window.__chatoPreloading || window.__chatoMuted;
+                                      var shouldBufferPreload = window.__chatoPreloading && !window.__chatoPrebuffered;
+                                      var shouldPlayNow = (!window.__chatoPreloading && !window.__chatoPaused) || shouldBufferPreload;
+                                      if (mp) {
+                                        try {
+                                          if (shouldPlayNow && typeof mp.getPlayerState === 'function' && mp.getPlayerState() !== 1 && typeof mp.playVideo === 'function') {
+                                            mp.playVideo();
+                                          }
+                                          if (!effectiveMuted && !window.__chatoPaused && typeof mp.isMuted === 'function' && mp.isMuted()) {
+                                            mp.unMute();
+                                            if (typeof mp.setVolume === 'function') mp.setVolume(100);
+                                          } else if (effectiveMuted && typeof mp.isMuted === 'function' && !mp.isMuted()) {
+                                            mp.mute();
+                                          }
+                                        } catch (e) {}
+                                      }
+                                      document.querySelectorAll('video').forEach(function(v){
+                                        v.loop = true;
+                                        if (v.muted !== effectiveMuted) {
+                                          v.muted = effectiveMuted;
+                                        }
+                                        if (!effectiveMuted && v.volume < 0.9) v.volume = 1.0;
+                                        if (!v.dataset.chatoBound) {
+                                          v.dataset.chatoBound = '1';
+                                          v.addEventListener('playing', function(){ notifyReadyIfPlaying(v); });
+                                          v.addEventListener('timeupdate', function(){ notifyReadyIfPlaying(v); });
+                                          v.addEventListener('canplay', function(){ notifyReadyIfPlaying(v); });
+                                          v.addEventListener('loadeddata', function(){ notifyReadyIfPlaying(v); });
+                                          v.addEventListener('volumechange', function(){
+                                            var m = window.__chatoPreloading || window.__chatoMuted;
+                                            if (v.muted !== m) {
+                                              v.muted = m;
+                                              if (!m) applyAudioToPlayer(false);
+                                            }
+                                          });
+                                        }
+                                        if (shouldPlayNow && v.paused && v.dataset.chatoPlayPending !== '1') {
+                                          v.dataset.chatoPlayPending = '1';
+                                          var p = v.play();
+                                          if (p && p.then) {
+                                            p.then(function(){
                                               v.dataset.chatoPlayPending = '0';
                                               if (!window.__chatoPreloading && !window.__chatoMuted) {
-                                                setTimeout(function(){ applyAudioToPlayer(false); }, 100);
+                                                applyAudioToPlayer(false);
                                               }
                                               notifyReadyIfPlaying(v);
                                             }).catch(function(){
-                                              v.dataset.chatoPlayPending = '0';
+                                              v.muted = true;
+                                              v.play().then(function(){
+                                                v.dataset.chatoPlayPending = '0';
+                                                if (!window.__chatoPreloading && !window.__chatoMuted) {
+                                                  setTimeout(function(){ applyAudioToPlayer(false); }, 80);
+                                                }
+                                                notifyReadyIfPlaying(v);
+                                              }).catch(function(){
+                                                v.dataset.chatoPlayPending = '0';
+                                              });
                                             });
-                                          });
-                                        } else {
-                                          v.dataset.chatoPlayPending = '0';
+                                          } else {
+                                            v.dataset.chatoPlayPending = '0';
+                                          }
                                         }
-                                      }
-                                      notifyReadyIfPlaying(v);
-                                    });
-                                  }
-                                  if (!window.__chatoObs && document.body && window.MutationObserver) {
-                                    window.__chatoObs = new MutationObserver(function(){
-                                      if (!window.__chatoObsScheduled) {
-                                        window.__chatoObsScheduled = true;
-                                        setTimeout(function(){
-                                          window.__chatoObsScheduled = false;
-                                          hideDynamicOverlays();
-                                        }, 80);
-                                      }
-                                    });
-                                    window.__chatoObs.observe(document.body, { childList: true, subtree: true });
-                                  }
-                                  bindVideos();
-                                  var attempts = 0;
-                                  var timer = setInterval(function(){
-                                    attempts++;
+                                        notifyReadyIfPlaying(v);
+                                      });
+                                    }
+
+                                    if (!window.__chatoObs && document.documentElement && window.MutationObserver) {
+                                      window.__chatoObs = new MutationObserver(function(){
+                                        if (!window.__chatoObsScheduled) {
+                                          window.__chatoObsScheduled = true;
+                                          setTimeout(function(){
+                                            window.__chatoObsScheduled = false;
+                                            isolateVideoOnly();
+                                          }, 50);
+                                        }
+                                      });
+                                      window.__chatoObs.observe(document.documentElement, { childList: true, subtree: true });
+                                    }
                                     bindVideos();
-                                    if ((window.__chatoReported && !window.__chatoPreloading) || attempts > 200) clearInterval(timer);
-                                  }, 120);
+                                    startFastPoll();
+                                  } catch (err) {}
                                 })();
                             """.trimIndent()
                             view?.evaluateJavascript(cleanCssAndPlayJs, null)
@@ -1706,6 +1795,13 @@ private fun YouTubeReelWebView(
                 }
                 addJavascriptInterface(
                     object {
+                        @JavascriptInterface
+                        fun onPrebuffered() {
+                            post {
+                                onVideoPrebuffered()
+                            }
+                        }
+
                         @JavascriptInterface
                         fun onPlaying() {
                             post {
