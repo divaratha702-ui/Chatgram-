@@ -3,8 +3,10 @@ package com.example.ui
 import android.annotation.SuppressLint
 import android.content.Intent
 import android.net.Uri
+import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
 import android.webkit.WebChromeClient
+import android.webkit.WebResourceError
 import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
@@ -82,6 +84,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -265,6 +268,13 @@ fun ReelsScreen(
                 } else {
                     val pagerState = rememberPagerState(pageCount = { reels.size })
                     val settledReel = reels.getOrNull(pagerState.settledPage)
+
+                    val listSignature = remember(reels) { reels.take(3).joinToString(",") { it.videoId } }
+                    LaunchedEffect(listSignature) {
+                        if (pagerState.currentPage != 0) {
+                            pagerState.scrollToPage(0)
+                        }
+                    }
 
                     LaunchedEffect(settledReel?.videoId) {
                         val id = settledReel?.videoId ?: return@LaunchedEffect
@@ -595,8 +605,12 @@ private fun ReelPageItem(
     onToggleSave: () -> Unit,
     onShare: () -> Unit
 ) {
+    val context = LocalContext.current
     var isPaused by remember(reel.videoId) { mutableStateOf(false) }
     var isVideoReady by remember(reel.videoId) { mutableStateOf(false) }
+    var loadError by remember(reel.videoId) { mutableStateOf<String?>(null) }
+    var isTimedOut by remember(reel.videoId) { mutableStateOf(false) }
+    var reloadKey by remember(reel.videoId) { mutableStateOf(0) }
     var expandTitle by remember(reel.videoId) { mutableStateOf(false) }
     var showPauseIndicator by remember(reel.videoId) { mutableStateOf(false) }
     var heartBurstCounter by remember(reel.videoId) { mutableStateOf(0) }
@@ -608,6 +622,18 @@ private fun ReelPageItem(
         if (!isActivePage) {
             isPaused = false
             isVideoReady = false
+            loadError = null
+            isTimedOut = false
+        }
+    }
+
+    LaunchedEffect(isActivePage, reel.videoId, reloadKey, isVideoReady, loadError) {
+        if (isActivePage && !isVideoReady && loadError == null) {
+            isTimedOut = false
+            delay(14_000L)
+            if (!isVideoReady && loadError == null) {
+                isTimedOut = true
+            }
         }
     }
 
@@ -641,14 +667,25 @@ private fun ReelPageItem(
     ) {
         // Active YouTube Shorts WebView directly at full alpha (never clipped by Modifier.alpha)
         if (isActivePage) {
-            YouTubeReelWebView(
-                videoId = reel.videoId,
-                isMuted = isMuted,
-                isPaused = isPaused,
-                dataSaverEnabled = dataSaverEnabled,
-                onVideoPlaying = { isVideoReady = true },
-                modifier = Modifier.fillMaxSize()
-            )
+            key(reel.videoId, reloadKey) {
+                YouTubeReelWebView(
+                    videoId = reel.videoId,
+                    isMuted = isMuted,
+                    isPaused = isPaused,
+                    dataSaverEnabled = dataSaverEnabled,
+                    onVideoPlaying = {
+                        loadError = null
+                        isTimedOut = false
+                        isVideoReady = true
+                    },
+                    onLoadError = { message ->
+                        if (!isVideoReady) {
+                            loadError = message
+                        }
+                    },
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
         }
 
         // High-res thumbnail covers the player cleanly until actual video frames start advancing
@@ -696,10 +733,76 @@ private fun ReelPageItem(
                 )
         )
 
-        // Slim bottom loading line while buffering + center Pause/Play icon on tap
-        if (isActivePage && !isVideoReady) {
+        // Buffering indicator, retry pill on stall/error, or Pause/Play overlay
+        if (isActivePage && !isVideoReady && (loadError != null || isTimedOut)) {
+            Surface(
+                shape = RoundedCornerShape(20.dp),
+                color = Color.Black.copy(alpha = 0.78f),
+                border = BorderStroke(1.dp, Color.White.copy(alpha = 0.2f)),
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .padding(horizontal = 24.dp)
+            ) {
+                Column(
+                    modifier = Modifier.padding(horizontal = 18.dp, vertical = 14.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text(
+                        text = if (loadError != null) "Network slow or unreachable" else "Video taking too long to start",
+                        color = Color.White,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Button(
+                            onClick = {
+                                loadError = null
+                                isTimedOut = false
+                                isVideoReady = false
+                                reloadKey += 1
+                            },
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = Color(0xFFFF3B6B),
+                                contentColor = Color.White
+                            ),
+                            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 6.dp),
+                            modifier = Modifier.testTag("reel_retry_${reel.videoId}")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Refresh,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("Retry", fontSize = 12.5.sp)
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                runCatching {
+                                    context.startActivity(
+                                        Intent(Intent.ACTION_VIEW, Uri.parse(reel.shortsUrl))
+                                    )
+                                }
+                            },
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White),
+                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.45f)),
+                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 6.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.OpenInNew,
+                                contentDescription = null,
+                                modifier = Modifier.size(15.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text("YouTube", fontSize = 12.5.sp)
+                        }
+                    }
+                }
+            }
+        } else if (isActivePage && !isVideoReady) {
             CircularProgressIndicator(
-                color = Color.White.copy(alpha = 0.82f),
+                color = Color.White.copy(alpha = 0.85f),
                 strokeWidth = 2.4.dp,
                 modifier = Modifier
                     .align(Alignment.Center)
@@ -1025,6 +1128,7 @@ fun YouTubeReelPlayerDialog(
                 isPaused = isPaused,
                 dataSaverEnabled = false,
                 onVideoPlaying = { isReady = true },
+                onLoadError = {},
                 modifier = Modifier.fillMaxSize()
             )
 
@@ -1131,6 +1235,7 @@ private fun YouTubeReelWebView(
     isPaused: Boolean,
     dataSaverEnabled: Boolean,
     onVideoPlaying: () -> Unit,
+    onLoadError: (String) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -1210,9 +1315,12 @@ private fun YouTubeReelWebView(
         factory = {
             WebView(context).apply {
                 setBackgroundColor(android.graphics.Color.BLACK)
+                CookieManager.getInstance().setAcceptCookie(true)
+                CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
                 settings.apply {
                     javaScriptEnabled = true
                     domStorageEnabled = true
+                    databaseEnabled = true
                     cacheMode = WebSettings.LOAD_DEFAULT
                     mediaPlaybackRequiresUserGesture = false
                     useWideViewPort = true
@@ -1244,35 +1352,50 @@ private fun YouTubeReelWebView(
                         return !allowInApp
                     }
 
+                    override fun onReceivedError(
+                        view: WebView?,
+                        request: WebResourceRequest?,
+                        error: WebResourceError?
+                    ) {
+                        super.onReceivedError(view, request, error)
+                        if (request?.isForMainFrame == true) {
+                            post {
+                                onLoadError(error?.description?.toString() ?: "Unable to load video")
+                            }
+                        }
+                    }
+
                     override fun onPageFinished(view: WebView?, url: String?) {
                         super.onPageFinished(view, url)
                         if (url?.contains("youtube.com") == true) {
                             val cleanCssAndPlayJs = """
                                 (function(){
                                   window.__chatoReported = false;
+                                  window.__chatoQualityApplied = false;
                                   window.__chatoMuted = ${if (latestMutedState.value) "true" else "false"};
                                   window.__chatoPaused = ${if (latestPausedState.value) "true" else "false"};
                                   window.__chatoQuality = '${latestQualityState.value}';
                                   if (!document.getElementById('chato-shorts-css')) {
                                     var st = document.createElement('style');
                                     st.id = 'chato-shorts-css';
-                                    st.innerHTML = 'ytm-mobile-topbar-renderer,ytm-pivot-bar-renderer,#header-bar,.mobile-topbar-header,ytm-upsell-dialog-renderer,ytm-bottom-sheet-renderer,.open-app-button,ytm-reel-action-bar-view-model,.reel-player-header,ytm-reel-player-overlay-renderer .reel-player-header,ytm-reel-metapanel-view-model,reel-action-bar-view-model{display:none!important;visibility:hidden!important;} body{background:#000!important;}';
+                                    st.innerHTML = 'ytm-mobile-topbar-renderer,ytm-pivot-bar-renderer,#header-bar,.mobile-topbar-header,ytm-upsell-dialog-renderer,ytm-bottom-sheet-renderer,.open-app-button,ytm-reel-action-bar-view-model,.reel-player-header,ytm-reel-player-overlay-renderer .reel-player-header,ytm-reel-player-overlay-renderer .reel-player-footer,ytm-reel-metapanel-view-model,reel-action-bar-view-model{display:none!important;visibility:hidden!important;} body{background:#000!important;}';
                                     document.head.appendChild(st);
                                   }
                                   window.chatoSetQuality = function(q) {
                                     window.__chatoQuality = q || 'hd1080';
                                     var mp = document.getElementById('movie_player');
-                                    if (mp) {
+                                    if (!mp) return;
+                                    try {
                                       if (typeof mp.setPlaybackQualityRange === 'function') {
-                                        if (window.__chatoQuality === 'hd1080') {
-                                          mp.setPlaybackQualityRange('hd720', 'hd1080');
+                                        if (window.__chatoQuality === 'large') {
+                                          mp.setPlaybackQualityRange('small', 'large');
                                         } else {
-                                          mp.setPlaybackQualityRange('medium', 'large');
+                                          mp.setPlaybackQualityRange('large', 'hd1080');
                                         }
                                       } else if (typeof mp.setPlaybackQuality === 'function') {
                                         mp.setPlaybackQuality(window.__chatoQuality);
                                       }
-                                    }
+                                    } catch (e) {}
                                   };
                                   window.chatoSetMuted = function(m) {
                                     window.__chatoMuted = !!m;
@@ -1280,18 +1403,38 @@ private fun YouTubeReelWebView(
                                   };
                                   window.chatoSetPaused = function(p) {
                                     window.__chatoPaused = !!p;
-                                    document.querySelectorAll('video').forEach(function(v){if(p)v.pause();else v.play().catch(function(){});});
+                                    var mp = document.getElementById('movie_player');
+                                    if (mp) {
+                                      try {
+                                        if (p && typeof mp.pauseVideo === 'function') mp.pauseVideo();
+                                        else if (!p && typeof mp.playVideo === 'function') mp.playVideo();
+                                      } catch (e) {}
+                                    }
+                                    document.querySelectorAll('video').forEach(function(v){
+                                      if(p) v.pause();
+                                      else v.play().catch(function(){});
+                                    });
                                   };
                                   function notifyReadyIfPlaying(v) {
                                     if (!v || window.__chatoReported) return;
-                                    if (!v.paused && v.videoWidth > 0 && v.currentTime > 0.05) {
+                                    if (!v.paused && v.videoWidth > 0 && (v.currentTime > 0.01 || v.readyState >= 3)) {
                                       window.__chatoReported = true;
-                                      window.chatoSetQuality(window.__chatoQuality);
+                                      if (!window.__chatoQualityApplied) {
+                                        window.__chatoQualityApplied = true;
+                                        setTimeout(function(){ window.chatoSetQuality(window.__chatoQuality); }, 600);
+                                      }
                                       if (window.ChatoBridge) window.ChatoBridge.onPlaying();
                                     }
                                   }
                                   function bindVideos() {
-                                    window.chatoSetQuality(window.__chatoQuality);
+                                    var mp = document.getElementById('movie_player');
+                                    if (mp && !window.__chatoPaused) {
+                                      try {
+                                        if (typeof mp.getPlayerState === 'function' && mp.getPlayerState() !== 1 && typeof mp.playVideo === 'function') {
+                                          mp.playVideo();
+                                        }
+                                      } catch (e) {}
+                                    }
                                     document.querySelectorAll('video').forEach(function(v){
                                       v.loop = true;
                                       v.muted = window.__chatoMuted;
@@ -1299,16 +1442,27 @@ private fun YouTubeReelWebView(
                                         v.dataset.chatoBound = '1';
                                         v.addEventListener('playing', function(){ notifyReadyIfPlaying(v); });
                                         v.addEventListener('timeupdate', function(){ notifyReadyIfPlaying(v); });
+                                        v.addEventListener('canplay', function(){ notifyReadyIfPlaying(v); });
                                       }
-                                      if (!window.__chatoPaused && v.paused) {
+                                      if (!window.__chatoPaused && v.paused && v.dataset.chatoPlayPending !== '1') {
+                                        v.dataset.chatoPlayPending = '1';
                                         var p = v.play();
-                                        if (p && p.catch) {
-                                          p.catch(function(){
+                                        if (p && p.then) {
+                                          p.then(function(){
+                                            v.dataset.chatoPlayPending = '0';
+                                            notifyReadyIfPlaying(v);
+                                          }).catch(function(){
                                             v.muted = true;
                                             v.play().then(function(){
+                                              v.dataset.chatoPlayPending = '0';
                                               setTimeout(function(){ v.muted = window.__chatoMuted; }, 160);
-                                            }).catch(function(){});
+                                              notifyReadyIfPlaying(v);
+                                            }).catch(function(){
+                                              v.dataset.chatoPlayPending = '0';
+                                            });
                                           });
+                                        } else {
+                                          v.dataset.chatoPlayPending = '0';
                                         }
                                       }
                                       notifyReadyIfPlaying(v);
