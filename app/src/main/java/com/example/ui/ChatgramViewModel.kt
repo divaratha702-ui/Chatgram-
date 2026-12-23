@@ -33,6 +33,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
@@ -161,6 +163,56 @@ class ChatgramViewModel(
             scope = viewModelScope,
             started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
             initialValue = UiState.Loading
+        )
+
+    val chatPeerProfiles: StateFlow<Map<String, PublicProfile>> = chatsState
+        .map { state ->
+            val rooms = (state as? UiState.Success)?.data.orEmpty()
+            rooms.asSequence()
+                .filter { it.roomType == "direct" && it.participantIds.size == 2 }
+                .mapNotNull { room ->
+                    val peerId = room.participantIds.firstOrNull { it != currentUserId }
+                    peerId?.let { room.participantHandles[it] }
+                        ?.trim()
+                        ?.removePrefix("@")
+                        ?.lowercase()
+                        ?.takeIf { it.length >= 3 }
+                }
+                .distinct()
+                .sorted()
+                .toList()
+        }
+        .distinctUntilChanged()
+        .flatMapLatest { handles ->
+            if (handles.isEmpty()) {
+                flowOf(emptyMap())
+            } else {
+                combine(
+                    handles.map { handle ->
+                        repository.observePublicProfile(handle)
+                            .catch { error ->
+                                unwrapFirestoreOrRethrow(error, "observeChatPeerProfile_$handle")
+                                emit(null)
+                            }
+                    }
+                ) { profiles ->
+                    buildMap {
+                        profiles.forEachIndexed { idx, profile ->
+                            val reqHandle = handles[idx]
+                            if (profile != null) {
+                                if (profile.userId.isNotBlank()) put(profile.userId, profile)
+                                put(reqHandle, profile)
+                                if (profile.handle.isNotBlank()) put(profile.handle.lowercase(), profile)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+            initialValue = emptyMap()
         )
 
     val momentsState: StateFlow<UiState<List<MomentPost>>> = userAccount

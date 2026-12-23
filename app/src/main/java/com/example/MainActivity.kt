@@ -197,6 +197,7 @@ fun ChatgramMainShell(
     val searchedProfile by viewModel.searchedProfile.collectAsStateWithLifecycle()
     val searchError by viewModel.searchError.collectAsStateWithLifecycle()
     val requesterProfiles by viewModel.requesterProfiles.collectAsStateWithLifecycle()
+    val chatPeerProfiles by viewModel.chatPeerProfiles.collectAsStateWithLifecycle()
     val isAppLocked by viewModel.isAppLocked.collectAsStateWithLifecycle()
     val isBusy by viewModel.isBusy.collectAsStateWithLifecycle()
 
@@ -295,6 +296,7 @@ fun ChatgramMainShell(
                     searchedProfile = searchedProfile,
                     searchError = searchError,
                     requesterProfiles = requesterProfiles,
+                    chatPeerProfiles = chatPeerProfiles,
                     isBusy = isBusy
                 )
             }
@@ -322,6 +324,7 @@ private fun ChatgramApprovedContent(
     searchedProfile: com.example.data.PublicProfile?,
     searchError: String?,
     requesterProfiles: Map<String, com.example.data.PublicProfile>,
+    chatPeerProfiles: Map<String, com.example.data.PublicProfile>,
     isBusy: Boolean
 ) {
     val context = LocalContext.current
@@ -591,6 +594,7 @@ private fun ChatgramApprovedContent(
                             searchedProfile = searchedProfile,
                             searchError = searchError,
                             requesterProfiles = requesterProfiles,
+                            peerProfiles = chatPeerProfiles,
                             lockedChatsUnlocked = lockedFolderUnlocked,
                             onRequestUnlockLockedChats = {
                                 if (account.appLockPinHash.isNotBlank() || account.biometricEnabled) {
@@ -636,6 +640,7 @@ private fun ChatgramApprovedContent(
                             currentUserId = currentUserId,
                             callHistoryState = callHistoryState,
                             chatsState = chatsState,
+                            peerProfiles = chatPeerProfiles,
                             onStartCall = viewModel::startCall,
                             onDeleteCall = { call -> viewModel.deleteCallRecord(call.id) },
                             onClearAllCalls = viewModel::clearCallHistory,

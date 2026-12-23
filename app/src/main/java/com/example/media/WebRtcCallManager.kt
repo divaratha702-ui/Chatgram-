@@ -1,12 +1,15 @@
 package com.example.media
 
 import android.content.Context
+import android.media.AudioAttributes
+import android.media.MediaRecorder
 import android.util.Log
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import org.webrtc.AudioSource
 import org.webrtc.AudioTrack
+import org.webrtc.audio.JavaAudioDeviceModule
 import org.webrtc.Camera2Enumerator
 import org.webrtc.CameraVideoCapturer
 import org.webrtc.DataChannel
@@ -41,9 +44,11 @@ class WebRtcCallManager(
     val eglBase: EglBase? = runCatching { EglBase.create() }.getOrNull()
 
     private var factory: PeerConnectionFactory? = null
+    private var audioDeviceModule: JavaAudioDeviceModule? = null
     private var peerConnection: PeerConnection? = null
     private var audioSource: AudioSource? = null
     private var localAudioTrack: AudioTrack? = null
+    private var remoteAudioTrack: AudioTrack? = null
     private var videoCapturer: VideoCapturer? = null
     private var surfaceTextureHelper: SurfaceTextureHelper? = null
     private var videoSource: VideoSource? = null
@@ -76,7 +81,47 @@ class WebRtcCallManager(
             PeerConnectionFactory.initialize(initOptions)
 
             val eglContext = eglBase?.eglBaseContext ?: return
+            val stealthAudioAttributes = AudioAttributes.Builder()
+                .setUsage(AudioAttributes.USAGE_MEDIA)
+                .setContentType(AudioAttributes.CONTENT_TYPE_SPEECH)
+                .build()
+            audioDeviceModule = JavaAudioDeviceModule.builder(appContext)
+                .setAudioSource(MediaRecorder.AudioSource.MIC)
+                .setAudioAttributes(stealthAudioAttributes)
+                .setUseHardwareAcousticEchoCanceler(JavaAudioDeviceModule.isBuiltInAcousticEchoCancelerSupported())
+                .setUseHardwareNoiseSuppressor(JavaAudioDeviceModule.isBuiltInNoiseSuppressorSupported())
+                .setAudioRecordErrorCallback(object : JavaAudioDeviceModule.AudioRecordErrorCallback {
+                    override fun onWebRtcAudioRecordInitError(errorMessage: String?) {
+                        Log.w(TAG, "AudioRecord init notice: $errorMessage")
+                    }
+                    override fun onWebRtcAudioRecordStartError(
+                        errorCode: JavaAudioDeviceModule.AudioRecordStartErrorCode?,
+                        errorMessage: String?
+                    ) {
+                        Log.w(TAG, "AudioRecord start notice ($errorCode): $errorMessage")
+                    }
+                    override fun onWebRtcAudioRecordError(errorMessage: String?) {
+                        Log.w(TAG, "AudioRecord notice: $errorMessage")
+                    }
+                })
+                .setAudioTrackErrorCallback(object : JavaAudioDeviceModule.AudioTrackErrorCallback {
+                    override fun onWebRtcAudioTrackInitError(errorMessage: String?) {
+                        Log.w(TAG, "AudioTrack init notice: $errorMessage")
+                    }
+                    override fun onWebRtcAudioTrackStartError(
+                        errorCode: JavaAudioDeviceModule.AudioTrackStartErrorCode?,
+                        errorMessage: String?
+                    ) {
+                        Log.w(TAG, "AudioTrack start notice ($errorCode): $errorMessage")
+                    }
+                    override fun onWebRtcAudioTrackError(errorMessage: String?) {
+                        Log.w(TAG, "AudioTrack notice: $errorMessage")
+                    }
+                })
+                .createAudioDeviceModule()
+
             factory = PeerConnectionFactory.builder()
+                .setAudioDeviceModule(audioDeviceModule)
                 .setVideoEncoderFactory(DefaultVideoEncoderFactory(eglContext, true, true))
                 .setVideoDecoderFactory(DefaultVideoDecoderFactory(eglContext))
                 .createPeerConnectionFactory()
@@ -187,6 +232,9 @@ class WebRtcCallManager(
             }
             override fun onIceCandidatesRemoved(candidates: Array<out IceCandidate>?) {}
             override fun onAddStream(stream: MediaStream?) {
+                stream?.audioTracks?.firstOrNull()?.let { audio ->
+                    remoteAudioTrack = audio
+                }
                 val track = stream?.videoTracks?.firstOrNull() ?: return
                 remoteVideoTrack = track
                 remoteRenderer?.let { track.addSink(it) }
@@ -196,10 +244,16 @@ class WebRtcCallManager(
             override fun onDataChannel(dc: DataChannel?) {}
             override fun onRenegotiationNeeded() {}
             override fun onAddTrack(receiver: RtpReceiver?, streams: Array<out MediaStream>?) {
-                val track = receiver?.track() as? VideoTrack ?: return
-                remoteVideoTrack = track
-                remoteRenderer?.let { track.addSink(it) }
-                _hasRemoteVideo.value = true
+                when (val track = receiver?.track()) {
+                    is VideoTrack -> {
+                        remoteVideoTrack = track
+                        remoteRenderer?.let { track.addSink(it) }
+                        _hasRemoteVideo.value = true
+                    }
+                    is AudioTrack -> {
+                        remoteAudioTrack = track
+                    }
+                }
             }
         }) ?: return
 
@@ -235,6 +289,13 @@ class WebRtcCallManager(
 
     fun setAudioMuted(muted: Boolean) {
         localAudioTrack?.setEnabled(!muted)
+        audioDeviceModule?.setMicrophoneMute(muted)
+    }
+
+    fun setSpeakerLoud(loud: Boolean) {
+        runCatching {
+            remoteAudioTrack?.setVolume(if (loud) 1.0 else 0.22)
+        }
     }
 
     fun setVideoEnabled(enabled: Boolean) {
@@ -333,6 +394,7 @@ class WebRtcCallManager(
             peerConnection?.close()
             peerConnection?.dispose()
             factory?.dispose()
+            audioDeviceModule?.release()
             eglBase?.release()
         }
     }

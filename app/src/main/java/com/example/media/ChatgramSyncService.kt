@@ -219,18 +219,22 @@ class ChatgramSyncService : Service() {
                     calls.forEach { if (it.status != "ringing") notifiedCallIds.add(it.id) }
                     initializedCalls = true
                 }
-                calls.filter {
+                val ringingForMe = calls.filter {
                     it.status == "ringing" &&
                         it.calleeId == uid &&
                         it.id !in notifiedCallIds &&
                         ChatgramNotificationCoordinator.notificationsEnabled
-                }.forEach { call ->
+                }
+                ringingForMe.forEach { call ->
                     notifiedCallIds.add(call.id)
                     ChatgramNotificationHelper.showCallNotification(
                         context = this,
                         callerName = call.callerName,
                         callType = call.callType
                     )
+                }
+                if (calls.none { it.status == "ringing" && it.calleeId == uid }) {
+                    ChatgramNotificationHelper.cancelCallNotification(this)
                 }
             }
 

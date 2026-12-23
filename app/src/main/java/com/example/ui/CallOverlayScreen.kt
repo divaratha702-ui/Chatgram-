@@ -5,7 +5,6 @@ import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.pm.PackageManager
-import android.media.AudioManager
 import android.view.WindowManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -92,9 +91,6 @@ fun CallOverlayScreen(
     val context = LocalContext.current
     val view = LocalView.current
     val activity = remember(context) { context.findActivity() }
-    val audioManager = remember(context) {
-        context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
-    }
 
     val isCaller = callSession.callerId == currentUserId
     val isIncomingRinging = callSession.status == "ringing" && callSession.calleeId == currentUserId
@@ -104,7 +100,7 @@ fun CallOverlayScreen(
 
     var micMuted by remember(callSession.id) { mutableStateOf(false) }
     var cameraOff by remember(callSession.id) { mutableStateOf(false) }
-    var speakerOn by remember(callSession.id) { mutableStateOf(isVideo) }
+    var speakerOn by remember(callSession.id) { mutableStateOf(true) }
     var elapsedSec by remember(callSession.id) { mutableLongStateOf(0L) }
     var hasAudioPermission by remember {
         mutableStateOf(
@@ -222,22 +218,6 @@ fun CallOverlayScreen(
                 delay(1000L)
                 elapsedSec += 1L
             }
-        }
-    }
-
-    DisposableEffect(callSession.id) {
-        val prevMode = audioManager.mode
-        @Suppress("DEPRECATION")
-        val prevSpeaker = audioManager.isSpeakerphoneOn
-        val prevMute = audioManager.isMicrophoneMute
-        audioManager.mode = AudioManager.MODE_IN_COMMUNICATION
-        @Suppress("DEPRECATION")
-        audioManager.isSpeakerphoneOn = isVideo
-        onDispose {
-            audioManager.isMicrophoneMute = prevMute
-            @Suppress("DEPRECATION")
-            audioManager.isSpeakerphoneOn = prevSpeaker
-            audioManager.mode = prevMode
         }
     }
 
@@ -406,7 +386,6 @@ fun CallOverlayScreen(
                         active = micMuted,
                         onClick = {
                             micMuted = !micMuted
-                            audioManager.isMicrophoneMute = micMuted
                             webRtcManager.setAudioMuted(micMuted)
                         }
                     )
@@ -425,8 +404,7 @@ fun CallOverlayScreen(
                         active = speakerOn,
                         onClick = {
                             speakerOn = !speakerOn
-                            @Suppress("DEPRECATION")
-                            audioManager.isSpeakerphoneOn = speakerOn
+                            webRtcManager.setSpeakerLoud(speakerOn)
                         }
                     )
                 }
@@ -554,7 +532,6 @@ fun CallOverlayScreen(
                                 active = micMuted,
                                 onClick = {
                                     micMuted = !micMuted
-                                    audioManager.isMicrophoneMute = micMuted
                                     webRtcManager?.setAudioMuted(micMuted)
                                 }
                             )
@@ -564,8 +541,7 @@ fun CallOverlayScreen(
                                 active = speakerOn,
                                 onClick = {
                                     speakerOn = !speakerOn
-                                    @Suppress("DEPRECATION")
-                                    audioManager.isSpeakerphoneOn = speakerOn
+                                    webRtcManager?.setSpeakerLoud(speakerOn)
                                 }
                             )
                         }

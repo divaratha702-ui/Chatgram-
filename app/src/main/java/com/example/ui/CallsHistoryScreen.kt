@@ -53,6 +53,7 @@ import androidx.compose.ui.unit.dp
 import com.example.R
 import com.example.data.CallSession
 import com.example.data.ChatRoom
+import com.example.data.PublicProfile
 import com.example.data.UiState
 import com.example.ui.theme.OnlineGreen
 
@@ -61,6 +62,7 @@ fun CallsHistoryScreen(
     currentUserId: String,
     callHistoryState: UiState<List<CallSession>>,
     chatsState: UiState<List<ChatRoom>>,
+    peerProfiles: Map<String, PublicProfile> = emptyMap(),
     onStartCall: (ChatRoom, String) -> Unit,
     onDeleteCall: (CallSession) -> Unit,
     onClearAllCalls: (List<CallSession>) -> Unit,
@@ -200,6 +202,11 @@ fun CallsHistoryScreen(
                                     (call.status == "ended" && call.startedAt == null)
                                 val isOngoingCall = call.status == "ringing" || call.status == "active"
                                 val matchingRoom = rooms.firstOrNull { it.id == call.chatId }
+                                val peerId = if (isOutgoing) call.calleeId else call.callerId
+                                val peerHandle = matchingRoom?.participantHandles?.get(peerId)
+                                    ?: if (!isOutgoing) call.callerHandle else ""
+                                val peerProfile = peerProfiles[peerId]
+                                    ?: peerHandle.takeIf { it.isNotBlank() }?.let { peerProfiles[it.lowercase()] }
 
                                 val durationLabel = if (call.startedAt != null && call.endedAt != null) {
                                     val secs = ((call.endedAt.toDate().time - call.startedAt.toDate().time) / 1000L)
@@ -229,10 +236,13 @@ fun CallsHistoryScreen(
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
                                         ChatgramAvatar(
-                                            emoji = if (isVideo) "📹" else "📞",
-                                            accentIndex = (call.id.hashCode().let { if (it < 0) -it else it } % 8).toLong(),
+                                            emoji = peerProfile?.avatarEmoji?.ifBlank { null }
+                                                ?: if (isVideo) "📹" else "📞",
+                                            accentIndex = peerProfile?.accentIndex
+                                                ?: (call.id.hashCode().let { if (it < 0) -it else it } % 8).toLong(),
                                             size = 48.dp,
-                                            hasRing = true
+                                            hasRing = true,
+                                            imageBase64 = peerProfile?.avatarImageBase64.orEmpty()
                                         )
                                         Spacer(modifier = Modifier.width(12.dp))
                                         Column(modifier = Modifier.weight(1f)) {

@@ -114,6 +114,7 @@ fun ChatsScreen(
     searchedProfile: PublicProfile?,
     searchError: String?,
     requesterProfiles: Map<String, PublicProfile>,
+    peerProfiles: Map<String, PublicProfile> = emptyMap(),
     lockedChatsUnlocked: Boolean,
     onRequestUnlockLockedChats: () -> Unit,
     onLockLockedFolder: () -> Unit,
@@ -810,17 +811,22 @@ fun ChatsScreen(
                                                 val peerId = if (room.roomType == "direct" && room.participantIds.size == 2) {
                                                     room.participantIds.firstOrNull { it != currentUserId }
                                                 } else null
+                                                val peerHandle = peerId?.let { room.participantHandles[it] }.orEmpty()
+                                                val peerProfile = peerId?.let { peerProfiles[it] }
+                                                    ?: peerHandle.takeIf { it.isNotBlank() }?.let { peerProfiles[it.lowercase()] }
                                                 val isBlocked = peerId != null && peerId in blockedIds
 
                                                 ChatRoomCard(
                                                     room = room,
                                                     currentUserId = currentUserId,
+                                                    peerProfile = peerProfile,
                                                     isPinned = pref?.pinned == true,
                                                     isMuted = pref?.muted == true,
                                                     isLocked = true,
                                                     isBlocked = isBlocked,
                                                     unreadCount = room.unreadCounts[currentUserId] ?: 0L,
                                                     onClick = { onOpenChat(room.id) },
+                                                    onPreviewDp = { name, b64 -> previewDpPayload = name to b64 },
                                                     onTogglePin = { onTogglePin(room.id, !(pref?.pinned ?: false)) },
                                                     onToggleMute = { onToggleMute(room.id, !(pref?.muted ?: false)) },
                                                     onDeleteRequest = { roomPendingDelete = room }
@@ -834,17 +840,22 @@ fun ChatsScreen(
                                         val peerId = if (room.roomType == "direct" && room.participantIds.size == 2) {
                                             room.participantIds.firstOrNull { it != currentUserId }
                                         } else null
+                                        val peerHandle = peerId?.let { room.participantHandles[it] }.orEmpty()
+                                        val peerProfile = peerId?.let { peerProfiles[it] }
+                                            ?: peerHandle.takeIf { it.isNotBlank() }?.let { peerProfiles[it.lowercase()] }
                                         val isBlocked = peerId != null && peerId in blockedIds
 
                                         ChatRoomCard(
                                             room = room,
                                             currentUserId = currentUserId,
+                                            peerProfile = peerProfile,
                                             isPinned = pref?.pinned == true,
                                             isMuted = pref?.muted == true,
                                             isLocked = false,
                                             isBlocked = isBlocked,
                                             unreadCount = room.unreadCounts[currentUserId] ?: 0L,
                                             onClick = { onOpenChat(room.id) },
+                                            onPreviewDp = { name, b64 -> previewDpPayload = name to b64 },
                                             onTogglePin = { onTogglePin(room.id, !(pref?.pinned ?: false)) },
                                             onToggleMute = { onToggleMute(room.id, !(pref?.muted ?: false)) },
                                             onDeleteRequest = { roomPendingDelete = room }
@@ -932,24 +943,30 @@ fun resolveChatTitle(room: ChatRoom, currentUserId: String): String {
 private fun ChatRoomCard(
     room: ChatRoom,
     currentUserId: String,
+    peerProfile: PublicProfile? = null,
     isPinned: Boolean,
     isMuted: Boolean,
     isLocked: Boolean,
     isBlocked: Boolean,
     unreadCount: Long,
     onClick: () -> Unit,
+    onPreviewDp: (String, String) -> Unit = { _, _ -> },
     onTogglePin: () -> Unit,
     onToggleMute: () -> Unit,
     onDeleteRequest: () -> Unit
 ) {
     val displayTitle = resolveChatTitle(room, currentUserId)
     val isSelfNotes = room.roomType == "direct" && room.participantIds.size == 1
-    val accent = (room.id.hashCode().let { if (it < 0) -it else it } % 8).toLong()
+    val isDirectPeer = room.roomType == "direct" && room.participantIds.size == 2
+    val dpImage = if (isDirectPeer) peerProfile?.avatarImageBase64.orEmpty() else ""
+    val accent = (if (isDirectPeer) peerProfile?.accentIndex else null)
+        ?: (room.id.hashCode().let { if (it < 0) -it else it } % 8).toLong()
     val avatarEmoji = when {
         isSelfNotes -> "📝"
         room.roomType == "group" -> "👥"
-        else -> "💬"
+        else -> peerProfile?.avatarEmoji?.ifBlank { null } ?: "💬"
     }
+    val presence = if (isDirectPeer && !isBlocked) formatInstagramPresence(peerProfile) else null
     var cardMenuExpanded by remember { mutableStateOf(false) }
 
     val nowMs = remember(room.typingMap) { System.currentTimeMillis() }
@@ -971,12 +988,20 @@ private fun ChatRoomCard(
             modifier = Modifier.padding(start = 14.dp, end = 4.dp, top = 12.dp, bottom = 12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            ChatgramAvatar(
-                emoji = avatarEmoji,
-                accentIndex = accent,
-                size = 50.dp,
-                hasRing = true
-            )
+            Box(
+                modifier = Modifier.clickable(enabled = dpImage.isNotBlank()) {
+                    onPreviewDp(displayTitle, dpImage)
+                }
+            ) {
+                ChatgramAvatar(
+                    emoji = avatarEmoji,
+                    accentIndex = accent,
+                    size = 50.dp,
+                    hasRing = true,
+                    showOnlineDot = presence?.isLiveOnline == true,
+                    imageBase64 = dpImage
+                )
+            }
             Spacer(modifier = Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Row(

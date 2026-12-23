@@ -788,6 +788,22 @@ object ChatgramNotificationHelper {
     private const val CHANNEL_MESSAGES = "chatgram_messages"
     private const val CHANNEL_CALLS = "chatgram_calls"
     private const val CHANNEL_BACKGROUND_SYNC = "chatgram_background_sync"
+    private const val BRAND_ACCENT_COLOR = 0xFF000000.toInt()
+
+    @Volatile
+    private var cachedBrandIcon: Bitmap? = null
+
+    private fun loadBrandLargeIcon(context: Context): Bitmap? {
+        cachedBrandIcon?.let { if (!it.isRecycled) return it }
+        return runCatching {
+            val raw = BitmapFactory.decodeResource(context.resources, R.drawable.chatgram_brand_logo)
+                ?: return null
+            val scaled = Bitmap.createScaledBitmap(raw, 192, 192, true)
+            if (scaled !== raw) raw.recycle()
+            cachedBrandIcon = scaled
+            scaled
+        }.getOrNull()
+    }
 
     fun ensureChannels(context: Context) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -834,7 +850,9 @@ object ChatgramNotificationHelper {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
         return NotificationCompat.Builder(context, CHANNEL_BACKGROUND_SYNC)
-            .setSmallIcon(R.mipmap.ic_launcher_round)
+            .setSmallIcon(R.drawable.ic_stat_chato)
+            .setColor(BRAND_ACCENT_COLOR)
+            .setLargeIcon(loadBrandLargeIcon(context))
             .setContentTitle("Chato")
             .setContentText("Ready for new messages & calls")
             .setPriority(NotificationCompat.PRIORITY_MIN)
@@ -873,7 +891,9 @@ object ChatgramNotificationHelper {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
         val builder = NotificationCompat.Builder(context, CHANNEL_MESSAGES)
-            .setSmallIcon(R.mipmap.ic_launcher_round)
+            .setSmallIcon(R.drawable.ic_stat_chato)
+            .setColor(BRAND_ACCENT_COLOR)
+            .setLargeIcon(loadBrandLargeIcon(context))
             .setContentTitle(title)
             .setContentText(body)
             .setStyle(NotificationCompat.BigTextStyle().bigText(body))
@@ -906,7 +926,9 @@ object ChatgramNotificationHelper {
         )
         val label = if (callType == "video") "Incoming Video Call" else "Incoming Voice Call"
         val builder = NotificationCompat.Builder(context, CHANNEL_CALLS)
-            .setSmallIcon(R.mipmap.ic_launcher_round)
+            .setSmallIcon(R.drawable.ic_stat_chato)
+            .setColor(BRAND_ACCENT_COLOR)
+            .setLargeIcon(loadBrandLargeIcon(context))
             .setContentTitle(label)
             .setContentText("$callerName is calling on Chato")
             .setPriority(NotificationCompat.PRIORITY_MAX)
@@ -916,6 +938,12 @@ object ChatgramNotificationHelper {
         try {
             NotificationManagerCompat.from(context).notify(9001, builder.build())
         } catch (_: SecurityException) {
+        }
+    }
+
+    fun cancelCallNotification(context: Context) {
+        runCatching {
+            NotificationManagerCompat.from(context).cancel(9001)
         }
     }
 }
