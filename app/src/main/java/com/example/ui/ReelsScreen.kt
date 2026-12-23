@@ -622,6 +622,9 @@ private fun ReelPageItem(
     val context = LocalContext.current
     var isPaused by remember(reel.videoId) { mutableStateOf(false) }
     var isVideoReady by remember(reel.videoId) { mutableStateOf(false) }
+    var pageLoaded by remember(reel.videoId) { mutableStateOf(false) }
+    var forceRevealPlayer by remember(reel.videoId) { mutableStateOf(false) }
+    var manualPlayKick by remember(reel.videoId) { mutableStateOf(0) }
     var loadError by remember(reel.videoId) { mutableStateOf<String?>(null) }
     var isTimedOut by remember(reel.videoId) { mutableStateOf(false) }
     var reloadKey by remember(reel.videoId) { mutableStateOf(0) }
@@ -636,16 +639,25 @@ private fun ReelPageItem(
         if (!isActivePage) {
             isPaused = false
             isVideoReady = false
+            pageLoaded = false
+            forceRevealPlayer = false
             loadError = null
             isTimedOut = false
         }
     }
 
-    LaunchedEffect(isActivePage, reel.videoId, reloadKey, isVideoReady, loadError) {
-        if (isActivePage && !isVideoReady && loadError == null) {
+    LaunchedEffect(isActivePage, pageLoaded, isVideoReady, loadError) {
+        if (isActivePage && pageLoaded && !isVideoReady && loadError == null) {
+            delay(2_200L)
+            forceRevealPlayer = true
+        }
+    }
+
+    LaunchedEffect(isActivePage, reel.videoId, reloadKey, pageLoaded, isVideoReady, loadError) {
+        if (isActivePage && !pageLoaded && !isVideoReady && loadError == null) {
             isTimedOut = false
-            delay(9_000L)
-            if (!isVideoReady && loadError == null) {
+            delay(8_500L)
+            if (!pageLoaded && !isVideoReady && loadError == null) {
                 isTimedOut = true
             }
         }
@@ -679,7 +691,7 @@ private fun ReelPageItem(
             .fillMaxSize()
             .background(Color(0xFF06080E))
     ) {
-        // Active YouTube Shorts WebView directly at full alpha (never clipped by Modifier.alpha)
+        // Active YouTube player directly at full alpha (never clipped by Modifier.alpha)
         if (isActivePage) {
             key(reel.videoId, reloadKey) {
                 YouTubeReelWebView(
@@ -687,9 +699,12 @@ private fun ReelPageItem(
                     isMuted = isMuted,
                     isPaused = isPaused,
                     dataSaverEnabled = dataSaverEnabled,
+                    playKick = manualPlayKick,
+                    onPageLoaded = { pageLoaded = true },
                     onVideoPlaying = {
                         loadError = null
                         isTimedOut = false
+                        pageLoaded = true
                         isVideoReady = true
                     },
                     onLoadError = { message ->
@@ -702,8 +717,8 @@ private fun ReelPageItem(
             }
         }
 
-        // High-res thumbnail covers the player cleanly until actual video frames start advancing
-        if (!isActivePage || !isVideoReady) {
+        // High-res thumbnail covers the player cleanly only until playback starts or page finishes settling
+        if (!isActivePage || (!isVideoReady && !forceRevealPlayer)) {
             AsyncImage(
                 model = reel.thumbnailUrl,
                 contentDescription = reel.title,
@@ -712,15 +727,20 @@ private fun ReelPageItem(
             )
         }
 
-        // Gesture layer (Single tap = pause/play, Double tap = heart burst like)
+        // Gesture layer (Single tap = kick play if still loading else pause/play, Double tap = heart burst like)
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .pointerInput(reel.videoId) {
                     detectTapGestures(
                         onTap = {
-                            isPaused = !isPaused
-                            showPauseIndicator = true
+                            if (!isVideoReady) {
+                                isPaused = false
+                                manualPlayKick += 1
+                            } else {
+                                isPaused = !isPaused
+                                showPauseIndicator = true
+                            }
                         },
                         onDoubleTap = {
                             onLikeIfNotLiked()
@@ -773,6 +793,8 @@ private fun ReelPageItem(
                             onClick = {
                                 loadError = null
                                 isTimedOut = false
+                                pageLoaded = false
+                                forceRevealPlayer = false
                                 isVideoReady = false
                                 reloadKey += 1
                             },
@@ -814,7 +836,7 @@ private fun ReelPageItem(
                     }
                 }
             }
-        } else if (isActivePage && !isVideoReady) {
+        } else if (isActivePage && !isVideoReady && !forceRevealPlayer) {
             CircularProgressIndicator(
                 color = Color.White.copy(alpha = 0.85f),
                 strokeWidth = 2.4.dp,
@@ -1141,6 +1163,8 @@ fun YouTubeReelPlayerDialog(
                 isMuted = isMuted,
                 isPaused = isPaused,
                 dataSaverEnabled = false,
+                playKick = 0,
+                onPageLoaded = {},
                 onVideoPlaying = { isReady = true },
                 onLoadError = {},
                 modifier = Modifier.fillMaxSize()
@@ -1248,6 +1272,8 @@ private fun YouTubeReelWebView(
     isMuted: Boolean,
     isPaused: Boolean,
     dataSaverEnabled: Boolean,
+    playKick: Int,
+    onPageLoaded: () -> Unit,
     onVideoPlaying: () -> Unit,
     onLoadError: (String) -> Unit,
     modifier: Modifier = Modifier
@@ -1285,6 +1311,15 @@ private fun YouTubeReelWebView(
         lifecycleOwner.lifecycle.addObserver(observer)
         onDispose {
             lifecycleOwner.lifecycle.removeObserver(observer)
+        }
+    }
+
+    LaunchedEffect(playKick, videoId) {
+        if (playKick > 0) {
+            webViewRef?.evaluateJavascript(
+                "if(window.chatoKickPlay){chatoKickPlay();}else if(window.chatoSetPaused){chatoSetPaused(false);}",
+                null
+            )
         }
     }
 
@@ -1383,6 +1418,7 @@ private fun YouTubeReelWebView(
                     override fun onPageFinished(view: WebView?, url: String?) {
                         super.onPageFinished(view, url)
                         if (url?.contains("youtube") == true) {
+                            post { onPageLoaded() }
                             val cleanCssAndPlayJs = """
                                 (function(){
                                   var safeId = '$safeId';
@@ -1391,7 +1427,14 @@ private fun YouTubeReelWebView(
                                     if (!isEmbedUrl || window.__chatoFallbackTried) return false;
                                     var errEl = document.querySelector('.ytp-error, .ytp-error-content-wrap');
                                     var bodyText = (document.body && document.body.innerText || '').toLowerCase();
-                                    if (errEl || bodyText.indexOf('unavailable') !== -1 || bodyText.indexOf('restricted') !== -1 || bodyText.indexOf('playback on other websites') !== -1) {
+                                    if (errEl ||
+                                        bodyText.indexOf('unavailable') !== -1 ||
+                                        bodyText.indexOf('restricted') !== -1 ||
+                                        bodyText.indexOf('playback on other websites') !== -1 ||
+                                        bodyText.indexOf('watch on youtube') !== -1 ||
+                                        bodyText.indexOf('error 15') !== -1 ||
+                                        bodyText.indexOf('error 10') !== -1 ||
+                                        bodyText.indexOf('disabled by the video owner') !== -1) {
                                       window.__chatoFallbackTried = true;
                                       window.location.replace('https://m.youtube.com/shorts/' + safeId);
                                       return true;
@@ -1443,6 +1486,12 @@ private fun YouTubeReelWebView(
                                       if(p) v.pause();
                                       else v.play().catch(function(){});
                                     });
+                                  };
+                                  window.chatoKickPlay = function() {
+                                    window.__chatoPaused = false;
+                                    window.chatoSetPaused(false);
+                                    var btn = document.querySelector('.ytp-large-play-button, button[aria-label="Play"]');
+                                    if (btn && btn.click) { try { btn.click(); } catch (e) {} }
                                   };
                                   function notifyReadyIfPlaying(v) {
                                     if (!v || window.__chatoReported) return;
