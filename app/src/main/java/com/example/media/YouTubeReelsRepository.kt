@@ -258,7 +258,6 @@ object YouTubeReelsRepository {
             .addQueryParameter("type", "video")
             .addQueryParameter("q", effectiveQuery)
             .addQueryParameter("videoDuration", "short")
-            .addQueryParameter("videoEmbeddable", "true")
             .addQueryParameter("safeSearch", "moderate")
             .addQueryParameter("regionCode", "IN")
             .addQueryParameter("order", order)

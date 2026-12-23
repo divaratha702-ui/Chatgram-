@@ -1281,14 +1281,12 @@ private fun YouTubeReelWebView(
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val safeId = remember(videoId) { videoId.replace(Regex("[^A-Za-z0-9_-]"), "") }
-    val qualityPref = if (dataSaverEnabled) "large" else "hd1080"
 
     var webViewRef by remember(videoId) { mutableStateOf<WebView?>(null) }
     var hostPaused by remember(videoId) { mutableStateOf(false) }
 
     val latestMutedState = rememberUpdatedState(isMuted)
     val latestPausedState = rememberUpdatedState(isPaused || hostPaused)
-    val latestQualityState = rememberUpdatedState(qualityPref)
 
     DisposableEffect(lifecycleOwner, videoId) {
         val observer = LifecycleEventObserver { _, event ->
@@ -1321,13 +1319,6 @@ private fun YouTubeReelWebView(
                 null
             )
         }
-    }
-
-    LaunchedEffect(qualityPref, videoId) {
-        webViewRef?.evaluateJavascript(
-            "if(window.chatoSetQuality){chatoSetQuality('$qualityPref');}",
-            null
-        )
     }
 
     LaunchedEffect(isMuted, videoId) {
@@ -1363,7 +1354,11 @@ private fun YouTubeReelWebView(
     AndroidView(
         factory = {
             WebView(context).apply {
-                setBackgroundColor(android.graphics.Color.BLACK)
+                layoutParams = android.view.ViewGroup.LayoutParams(
+                    android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                    android.view.ViewGroup.LayoutParams.MATCH_PARENT
+                )
+                setBackgroundColor(android.graphics.Color.TRANSPARENT)
                 CookieManager.getInstance().setAcceptCookie(true)
                 CookieManager.getInstance().setAcceptThirdPartyCookies(this, true)
                 settings.apply {
@@ -1421,54 +1416,15 @@ private fun YouTubeReelWebView(
                             post { onPageLoaded() }
                             val cleanCssAndPlayJs = """
                                 (function(){
-                                  var safeId = '$safeId';
-                                  var isEmbedUrl = window.location.pathname.indexOf('/embed/') !== -1;
-                                  function maybeFallbackToShorts() {
-                                    if (!isEmbedUrl || window.__chatoFallbackTried) return false;
-                                    var errEl = document.querySelector('.ytp-error, .ytp-error-content-wrap');
-                                    var bodyText = (document.body && document.body.innerText || '').toLowerCase();
-                                    if (errEl ||
-                                        bodyText.indexOf('unavailable') !== -1 ||
-                                        bodyText.indexOf('restricted') !== -1 ||
-                                        bodyText.indexOf('playback on other websites') !== -1 ||
-                                        bodyText.indexOf('watch on youtube') !== -1 ||
-                                        bodyText.indexOf('error 15') !== -1 ||
-                                        bodyText.indexOf('error 10') !== -1 ||
-                                        bodyText.indexOf('disabled by the video owner') !== -1) {
-                                      window.__chatoFallbackTried = true;
-                                      window.location.replace('https://m.youtube.com/shorts/' + safeId);
-                                      return true;
-                                    }
-                                    return false;
-                                  }
-                                  if (maybeFallbackToShorts()) return;
                                   window.__chatoReported = false;
-                                  window.__chatoQualityApplied = false;
                                   window.__chatoMuted = ${if (latestMutedState.value) "true" else "false"};
                                   window.__chatoPaused = ${if (latestPausedState.value) "true" else "false"};
-                                  window.__chatoQuality = '${latestQualityState.value}';
                                   if (!document.getElementById('chato-shorts-css')) {
                                     var st = document.createElement('style');
                                     st.id = 'chato-shorts-css';
-                                    st.innerHTML = '.ytp-chrome-top,.ytp-chrome-bottom,.ytp-watermark,.ytp-pause-overlay,.ytp-gradient-top,.ytp-gradient-bottom,ytm-mobile-topbar-renderer,ytm-pivot-bar-renderer,#header-bar,.mobile-topbar-header,ytm-upsell-dialog-renderer,ytm-bottom-sheet-renderer,.open-app-button,ytm-reel-action-bar-view-model,.reel-player-header,ytm-reel-player-overlay-renderer .reel-player-header,ytm-reel-player-overlay-renderer .reel-player-footer,ytm-reel-metapanel-view-model,reel-action-bar-view-model{display:none!important;visibility:hidden!important;} html,body{background:#000!important;margin:0!important;padding:0!important;overflow:hidden!important;}';
+                                    st.innerHTML = 'ytm-mobile-topbar-renderer,ytm-pivot-bar-renderer,#header-bar,.mobile-topbar-header,ytm-upsell-dialog-renderer,ytm-bottom-sheet-renderer,.open-app-button,ytm-reel-action-bar-view-model,reel-action-bar-view-model,ytm-reel-player-header-renderer,reel-player-header-renderer,.reel-player-header,ytm-reel-player-overlay-renderer .reel-player-header,ytm-reel-player-overlay-renderer .reel-player-footer,ytm-reel-metapanel-view-model,.reel-player-overlay-main-content .metadata-container,ytm-shorts-player-controls,.YtmReelPlayerHeaderRenderer{display:none!important;visibility:hidden!important;}';
                                     document.head.appendChild(st);
                                   }
-                                  window.chatoSetQuality = function(q) {
-                                    window.__chatoQuality = q || 'hd1080';
-                                    var mp = document.getElementById('movie_player');
-                                    if (!mp) return;
-                                    try {
-                                      if (typeof mp.setPlaybackQualityRange === 'function') {
-                                        if (window.__chatoQuality === 'large') {
-                                          mp.setPlaybackQualityRange('small', 'large');
-                                        } else {
-                                          mp.setPlaybackQualityRange('large', 'hd1080');
-                                        }
-                                      } else if (typeof mp.setPlaybackQuality === 'function') {
-                                        mp.setPlaybackQuality(window.__chatoQuality);
-                                      }
-                                    } catch (e) {}
-                                  };
                                   window.chatoSetMuted = function(m) {
                                     window.__chatoMuted = !!m;
                                     document.querySelectorAll('video').forEach(function(v){v.muted=!!m;});
@@ -1497,10 +1453,6 @@ private fun YouTubeReelWebView(
                                     if (!v || window.__chatoReported) return;
                                     if (!v.paused && v.videoWidth > 0 && (v.currentTime > 0.01 || v.readyState >= 3)) {
                                       window.__chatoReported = true;
-                                      if (!window.__chatoQualityApplied) {
-                                        window.__chatoQualityApplied = true;
-                                        setTimeout(function(){ window.chatoSetQuality(window.__chatoQuality); }, 600);
-                                      }
                                       if (window.ChatoBridge) window.ChatoBridge.onPlaying();
                                     }
                                   }
@@ -1550,10 +1502,6 @@ private fun YouTubeReelWebView(
                                   var attempts = 0;
                                   var timer = setInterval(function(){
                                     attempts++;
-                                    if (maybeFallbackToShorts()) {
-                                      clearInterval(timer);
-                                      return;
-                                    }
                                     bindVideos();
                                     if (window.__chatoReported || attempts > 120) clearInterval(timer);
                                   }, 250);
@@ -1575,8 +1523,7 @@ private fun YouTubeReelWebView(
                     "ChatoBridge"
                 )
                 if (safeId.isNotBlank()) {
-                    val embedUrl = "https://www.youtube.com/embed/$safeId?autoplay=1&playsinline=1&controls=0&modestbranding=1&rel=0&iv_load_policy=3&loop=1&playlist=$safeId"
-                    loadUrl(embedUrl, mapOf("Referer" to "https://chato-app.web.app/"))
+                    loadUrl("https://m.youtube.com/shorts/$safeId")
                 }
                 webViewRef = this
             }
