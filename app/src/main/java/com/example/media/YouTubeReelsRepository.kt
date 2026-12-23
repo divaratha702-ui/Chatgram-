@@ -68,8 +68,8 @@ object YouTubeReelsRepository {
     private val client: OkHttpClient by lazy {
         OkHttpClient.Builder()
             .connectionPool(ConnectionPool(5, 3, TimeUnit.MINUTES))
-            .connectTimeout(10, TimeUnit.SECONDS)
-            .readTimeout(12, TimeUnit.SECONDS)
+            .connectTimeout(8, TimeUnit.SECONDS)
+            .readTimeout(10, TimeUnit.SECONDS)
             .build()
     }
 
@@ -199,58 +199,35 @@ object YouTubeReelsRepository {
         val effectiveQuery = query.trim().ifBlank { ReelCategory.TRENDING.query }
             .let { q -> if (q.contains("short", ignoreCase = true)) q else "$q #shorts" }
 
-        val maxResults = if (dataSaver) 7 else 12
+        val maxResults = if (dataSaver) 10 else 18
         val seenHistory = context?.let { loadSeenIds(it) } ?: emptySet()
         val combinedExcluded = seenHistory + excludeIds
 
         return try {
-            var currentToken = pageToken
-            val accumulatedFresh = mutableListOf<YouTubeReelItem>()
-            val accumulatedFallback = mutableListOf<YouTubeReelItem>()
-            var attempts = 0
-
-            while (attempts < 2) {
-                attempts++
-                val pageResult = executeSearchAndDetails(
-                    apiKey = apiKey,
-                    effectiveQuery = effectiveQuery,
-                    order = order,
-                    daysBack = if (currentToken == null) daysBack else null,
-                    dataSaver = dataSaver,
-                    maxResults = maxResults,
-                    pageToken = currentToken
-                ).getOrElse { err ->
-                    if (accumulatedFresh.isNotEmpty()) {
-                        return Result.success(
-                            YouTubeReelsPage(
-                                items = diversifyChannels(accumulatedFresh),
-                                nextPageToken = currentToken,
-                                effectiveQueryUsed = effectiveQuery
-                            )
-                        )
-                    }
-                    return Result.failure(err)
-                }
-
-                currentToken = pageResult.nextPageToken
-                accumulatedFallback.addAll(pageResult.items)
-
-                val unseenItems = pageResult.items.filter { it.videoId !in combinedExcluded }
-                accumulatedFresh.addAll(unseenItems)
-
-                if (accumulatedFresh.size >= 4 || currentToken.isNullOrBlank()) {
-                    break
-                }
+            val pageResult = executeSearchAndDetails(
+                apiKey = apiKey,
+                effectiveQuery = effectiveQuery,
+                order = order,
+                daysBack = if (pageToken == null) daysBack else null,
+                dataSaver = dataSaver,
+                maxResults = maxResults,
+                pageToken = pageToken
+            ).getOrElse { err ->
+                return Result.failure(err)
             }
 
-            val finalItems = if (accumulatedFresh.isNotEmpty()) {
-                diversifyChannels(accumulatedFresh.distinctBy { it.videoId })
+            val currentToken = pageResult.nextPageToken
+            val unseenItems = pageResult.items.filter { it.videoId !in combinedExcluded }
+
+            val finalItems = if (unseenItems.isNotEmpty()) {
+                diversifyChannels(unseenItems.distinctBy { it.videoId })
             } else {
-                // If user has watched every top result across retries, shuffle fallback so order stays fresh
+                // If user has watched every top result, shuffle non-session items so feed keeps playing
                 diversifyChannels(
-                    accumulatedFallback
+                    pageResult.items
                         .distinctBy { it.videoId }
                         .filterNot { it.videoId in excludeIds }
+                        .ifEmpty { pageResult.items.distinctBy { it.videoId } }
                         .shuffled()
                 )
             }
@@ -281,6 +258,7 @@ object YouTubeReelsRepository {
             .addQueryParameter("type", "video")
             .addQueryParameter("q", effectiveQuery)
             .addQueryParameter("videoDuration", "short")
+            .addQueryParameter("videoEmbeddable", "true")
             .addQueryParameter("safeSearch", "moderate")
             .addQueryParameter("regionCode", "IN")
             .addQueryParameter("order", order)

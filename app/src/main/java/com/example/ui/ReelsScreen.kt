@@ -165,6 +165,11 @@ fun ReelsScreen(
     ) {
         when (reelsState) {
             is UiState.Loading -> {
+                var showSlowRetry by remember { mutableStateOf(false) }
+                LaunchedEffect(Unit) {
+                    delay(5_000L)
+                    showSlowRetry = true
+                }
                 Column(
                     modifier = Modifier.align(Alignment.Center),
                     horizontalAlignment = Alignment.CenterHorizontally,
@@ -180,6 +185,15 @@ fun ReelsScreen(
                         style = MaterialTheme.typography.bodySmall,
                         color = Color.White.copy(alpha = 0.85f)
                     )
+                    if (showSlowRetry) {
+                        OutlinedButton(
+                            onClick = onRefresh,
+                            colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White),
+                            border = BorderStroke(1.dp, Color.White.copy(alpha = 0.35f))
+                        ) {
+                            Text("Retry", fontSize = 12.sp)
+                        }
+                    }
                 }
             }
 
@@ -630,7 +644,7 @@ private fun ReelPageItem(
     LaunchedEffect(isActivePage, reel.videoId, reloadKey, isVideoReady, loadError) {
         if (isActivePage && !isVideoReady && loadError == null) {
             isTimedOut = false
-            delay(14_000L)
+            delay(9_000L)
             if (!isVideoReady && loadError == null) {
                 isTimedOut = true
             }
@@ -1346,6 +1360,7 @@ private fun YouTubeReelWebView(
                         }
                         val host = url.host.orEmpty().lowercase()
                         val allowInApp = host.contains("youtube.com") ||
+                            host.contains("youtube-nocookie.com") ||
                             host.contains("youtu.be") ||
                             host.contains("googlevideo.com") ||
                             host.contains("ytimg.com")
@@ -1367,9 +1382,23 @@ private fun YouTubeReelWebView(
 
                     override fun onPageFinished(view: WebView?, url: String?) {
                         super.onPageFinished(view, url)
-                        if (url?.contains("youtube.com") == true) {
+                        if (url?.contains("youtube") == true) {
                             val cleanCssAndPlayJs = """
                                 (function(){
+                                  var safeId = '$safeId';
+                                  var isEmbedUrl = window.location.pathname.indexOf('/embed/') !== -1;
+                                  function maybeFallbackToShorts() {
+                                    if (!isEmbedUrl || window.__chatoFallbackTried) return false;
+                                    var errEl = document.querySelector('.ytp-error, .ytp-error-content-wrap');
+                                    var bodyText = (document.body && document.body.innerText || '').toLowerCase();
+                                    if (errEl || bodyText.indexOf('unavailable') !== -1 || bodyText.indexOf('restricted') !== -1 || bodyText.indexOf('playback on other websites') !== -1) {
+                                      window.__chatoFallbackTried = true;
+                                      window.location.replace('https://m.youtube.com/shorts/' + safeId);
+                                      return true;
+                                    }
+                                    return false;
+                                  }
+                                  if (maybeFallbackToShorts()) return;
                                   window.__chatoReported = false;
                                   window.__chatoQualityApplied = false;
                                   window.__chatoMuted = ${if (latestMutedState.value) "true" else "false"};
@@ -1378,7 +1407,7 @@ private fun YouTubeReelWebView(
                                   if (!document.getElementById('chato-shorts-css')) {
                                     var st = document.createElement('style');
                                     st.id = 'chato-shorts-css';
-                                    st.innerHTML = 'ytm-mobile-topbar-renderer,ytm-pivot-bar-renderer,#header-bar,.mobile-topbar-header,ytm-upsell-dialog-renderer,ytm-bottom-sheet-renderer,.open-app-button,ytm-reel-action-bar-view-model,.reel-player-header,ytm-reel-player-overlay-renderer .reel-player-header,ytm-reel-player-overlay-renderer .reel-player-footer,ytm-reel-metapanel-view-model,reel-action-bar-view-model{display:none!important;visibility:hidden!important;} body{background:#000!important;}';
+                                    st.innerHTML = '.ytp-chrome-top,.ytp-chrome-bottom,.ytp-watermark,.ytp-pause-overlay,.ytp-gradient-top,.ytp-gradient-bottom,ytm-mobile-topbar-renderer,ytm-pivot-bar-renderer,#header-bar,.mobile-topbar-header,ytm-upsell-dialog-renderer,ytm-bottom-sheet-renderer,.open-app-button,ytm-reel-action-bar-view-model,.reel-player-header,ytm-reel-player-overlay-renderer .reel-player-header,ytm-reel-player-overlay-renderer .reel-player-footer,ytm-reel-metapanel-view-model,reel-action-bar-view-model{display:none!important;visibility:hidden!important;} html,body{background:#000!important;margin:0!important;padding:0!important;overflow:hidden!important;}';
                                     document.head.appendChild(st);
                                   }
                                   window.chatoSetQuality = function(q) {
@@ -1472,6 +1501,10 @@ private fun YouTubeReelWebView(
                                   var attempts = 0;
                                   var timer = setInterval(function(){
                                     attempts++;
+                                    if (maybeFallbackToShorts()) {
+                                      clearInterval(timer);
+                                      return;
+                                    }
                                     bindVideos();
                                     if (window.__chatoReported || attempts > 120) clearInterval(timer);
                                   }, 250);
@@ -1493,7 +1526,8 @@ private fun YouTubeReelWebView(
                     "ChatoBridge"
                 )
                 if (safeId.isNotBlank()) {
-                    loadUrl("https://m.youtube.com/shorts/$safeId")
+                    val embedUrl = "https://www.youtube.com/embed/$safeId?autoplay=1&playsinline=1&controls=0&modestbranding=1&rel=0&iv_load_policy=3&loop=1&playlist=$safeId"
+                    loadUrl(embedUrl, mapOf("Referer" to "https://chato-app.web.app/"))
                 }
                 webViewRef = this
             }
