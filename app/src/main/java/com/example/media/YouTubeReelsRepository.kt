@@ -4,12 +4,16 @@ import android.content.Context
 import com.example.BuildConfig
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import okhttp3.ConnectionPool
 import okhttp3.HttpUrl.Companion.toHttpUrl
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONArray
 import org.json.JSONObject
+import java.text.SimpleDateFormat
+import java.util.Date
 import java.util.Locale
+import java.util.TimeZone
 import java.util.concurrent.TimeUnit
 
 enum class ReelCategory(val label: String, val query: String) {
@@ -22,6 +26,12 @@ enum class ReelCategory(val label: String, val query: String) {
     CRICKET("Cricket", "#shorts cricket"),
     SAVED("Saved", "")
 }
+
+private data class QueryVariant(
+    val query: String,
+    val order: String,
+    val daysBack: Int?
+)
 
 data class YouTubeReelItem(
     val videoId: String,
@@ -49,35 +59,139 @@ data class YouTubeReelItem(
 
 data class YouTubeReelsPage(
     val items: List<YouTubeReelItem>,
-    val nextPageToken: String?
+    val nextPageToken: String?,
+    val effectiveQueryUsed: String
 )
 
 object YouTubeReelsRepository {
 
     private val client: OkHttpClient by lazy {
         OkHttpClient.Builder()
-            .connectTimeout(15, TimeUnit.SECONDS)
-            .readTimeout(15, TimeUnit.SECONDS)
+            .connectionPool(ConnectionPool(5, 3, TimeUnit.MINUTES))
+            .connectTimeout(10, TimeUnit.SECONDS)
+            .readTimeout(12, TimeUnit.SECONDS)
             .build()
     }
 
     private const val PREFS_NAME = "chato_reels_prefs"
     private const val KEY_LIKED_IDS = "liked_reel_ids"
     private const val KEY_SAVED_REELS = "saved_reels_json"
+    private const val KEY_SEEN_IDS = "seen_reel_ids_json"
+    private const val KEY_DATA_SAVER = "reels_data_saver_enabled"
+    private const val KEY_VARIANT_PREFIX = "cat_variant_"
+    private const val MAX_SEEN_HISTORY = 400
+
+    private val categoryVariants: Map<ReelCategory, List<QueryVariant>> = mapOf(
+        ReelCategory.TRENDING to listOf(
+            QueryVariant("#shorts trending india viral", "date", 14),
+            QueryVariant("#shorts trending reels india", "relevance", 30),
+            QueryVariant("#shorts viral videos india", "viewCount", 45),
+            QueryVariant("#shorts popular entertainment", "date", 21),
+            QueryVariant("#shorts trending today", "relevance", null)
+        ),
+        ReelCategory.TAMIL to listOf(
+            QueryVariant("#shorts tamil trending", "date", 14),
+            QueryVariant("#shorts tamil reels new", "relevance", 30),
+            QueryVariant("#shorts tamil comedy status", "viewCount", 45),
+            QueryVariant("#shorts kollywood viral", "date", 21),
+            QueryVariant("#shorts tamil entertainment", "relevance", null)
+        ),
+        ReelCategory.COMEDY to listOf(
+            QueryVariant("#shorts comedy funny reels", "date", 14),
+            QueryVariant("#shorts tamil comedy", "relevance", 30),
+            QueryVariant("#shorts funny memes viral", "viewCount", 45),
+            QueryVariant("#shorts standup comedy clips", "date", 30),
+            QueryVariant("#shorts comedy skits", "relevance", null)
+        ),
+        ReelCategory.MUSIC to listOf(
+            QueryVariant("#shorts tamil songs status", "date", 21),
+            QueryVariant("#shorts trending music reels", "relevance", 30),
+            QueryVariant("#shorts bgm aesthetic", "viewCount", 45),
+            QueryVariant("#shorts new song reels", "date", 14),
+            QueryVariant("#shorts lofi music", "relevance", null)
+        ),
+        ReelCategory.GAMING to listOf(
+            QueryVariant("#shorts gaming viral clips", "date", 14),
+            QueryVariant("#shorts bgmi freefire", "relevance", 30),
+            QueryVariant("#shorts gta5 gaming", "viewCount", 45),
+            QueryVariant("#shorts pro gamer moments", "date", 21),
+            QueryVariant("#shorts gaming", "relevance", null)
+        ),
+        ReelCategory.TECH to listOf(
+            QueryVariant("#shorts tech gadgets tips", "date", 14),
+            QueryVariant("#shorts smartphone tricks", "relevance", 30),
+            QueryVariant("#shorts ai tools tech", "viewCount", 45),
+            QueryVariant("#shorts tech tamil unboxing", "date", 30),
+            QueryVariant("#shorts tech", "relevance", null)
+        ),
+        ReelCategory.CRICKET to listOf(
+            QueryVariant("#shorts cricket viral moments", "date", 14),
+            QueryVariant("#shorts ipl cricket highlights", "relevance", 45),
+            QueryVariant("#shorts dhoni kohli rohit", "viewCount", 60),
+            QueryVariant("#shorts cricket sixes", "date", 21),
+            QueryVariant("#shorts cricket", "relevance", null)
+        )
+    )
 
     fun hasConfiguredApiKey(): Boolean {
         val key = BuildConfig.YOUTUBE_API_KEY.trim()
         return key.isNotEmpty() && key != "MY_YOUTUBE_API_KEY"
     }
 
+    suspend fun fetchFreshCategoryShorts(
+        context: Context,
+        category: ReelCategory,
+        dataSaver: Boolean,
+        excludeIds: Set<String> = emptySet(),
+        pageToken: String? = null,
+        lockedQuery: String? = null
+    ): Result<YouTubeReelsPage> = withContext(Dispatchers.IO) {
+        val variant = if (pageToken == null && lockedQuery == null) {
+            nextVariantForCategory(context, category)
+        } else {
+            QueryVariant(lockedQuery ?: category.query, "relevance", null)
+        }
+        fetchShortsInternal(
+            context = context,
+            query = variant.query,
+            order = variant.order,
+            daysBack = variant.daysBack,
+            dataSaver = dataSaver,
+            excludeIds = excludeIds,
+            pageToken = pageToken
+        )
+    }
+
     suspend fun fetchShorts(
+        context: Context? = null,
         query: String,
         pageToken: String? = null,
-        maxResults: Int = 15
+        dataSaver: Boolean = false,
+        excludeIds: Set<String> = emptySet()
     ): Result<YouTubeReelsPage> = withContext(Dispatchers.IO) {
+        fetchShortsInternal(
+            context = context,
+            query = query,
+            order = if (pageToken == null) "relevance" else "relevance",
+            daysBack = null,
+            dataSaver = dataSaver,
+            excludeIds = excludeIds,
+            pageToken = pageToken
+        )
+    }
+
+    private fun fetchShortsInternal(
+        context: Context?,
+        query: String,
+        order: String,
+        daysBack: Int?,
+        dataSaver: Boolean,
+        excludeIds: Set<String>,
+        pageToken: String?
+    ): Result<YouTubeReelsPage> {
         val apiKey = BuildConfig.YOUTUBE_API_KEY.trim()
         if (apiKey.isEmpty() || apiKey == "MY_YOUTUBE_API_KEY") {
-            return@withContext Result.failure(
+            return Result.failure(
                 IllegalStateException("YouTube API key not configured. Add YOUTUBE_API_KEY in GitHub Actions Secrets or AI Studio Secrets.")
             )
         }
@@ -85,131 +199,286 @@ object YouTubeReelsRepository {
         val effectiveQuery = query.trim().ifBlank { ReelCategory.TRENDING.query }
             .let { q -> if (q.contains("short", ignoreCase = true)) q else "$q #shorts" }
 
-        try {
-            val searchUrlBuilder = "https://www.googleapis.com/youtube/v3/search".toHttpUrl().newBuilder()
-                .addQueryParameter("part", "snippet")
-                .addQueryParameter("type", "video")
-                .addQueryParameter("q", effectiveQuery)
-                .addQueryParameter("videoDuration", "short")
-                .addQueryParameter("videoEmbeddable", "true")
-                .addQueryParameter("safeSearch", "moderate")
-                .addQueryParameter("regionCode", "IN")
-                .addQueryParameter("maxResults", maxResults.coerceIn(5, 25).toString())
-                .addQueryParameter("key", apiKey)
-            if (!pageToken.isNullOrBlank()) {
-                searchUrlBuilder.addQueryParameter("pageToken", pageToken)
-            }
+        val maxResults = if (dataSaver) 7 else 12
+        val seenHistory = context?.let { loadSeenIds(it) } ?: emptySet()
+        val combinedExcluded = seenHistory + excludeIds
 
-            val searchReq = Request.Builder().url(searchUrlBuilder.build()).get().build()
-            val searchBody = client.newCall(searchReq).execute().use { resp ->
-                val raw = resp.body?.string().orEmpty()
-                if (!resp.isSuccessful) {
-                    return@withContext Result.failure(IllegalStateException(parseYouTubeError(resp.code, raw)))
+        return try {
+            var currentToken = pageToken
+            val accumulatedFresh = mutableListOf<YouTubeReelItem>()
+            val accumulatedFallback = mutableListOf<YouTubeReelItem>()
+            var attempts = 0
+
+            while (attempts < 2) {
+                attempts++
+                val pageResult = executeSearchAndDetails(
+                    apiKey = apiKey,
+                    effectiveQuery = effectiveQuery,
+                    order = order,
+                    daysBack = if (currentToken == null) daysBack else null,
+                    dataSaver = dataSaver,
+                    maxResults = maxResults,
+                    pageToken = currentToken
+                ).getOrElse { err ->
+                    if (accumulatedFresh.isNotEmpty()) {
+                        return Result.success(
+                            YouTubeReelsPage(
+                                items = diversifyChannels(accumulatedFresh),
+                                nextPageToken = currentToken,
+                                effectiveQueryUsed = effectiveQuery
+                            )
+                        )
+                    }
+                    return Result.failure(err)
                 }
-                raw
-            }
 
-            val searchJson = JSONObject(searchBody)
-            val nextToken = searchJson.optString("nextPageToken").takeIf { it.isNotBlank() }
-            val searchItems = searchJson.optJSONArray("items") ?: JSONArray()
+                currentToken = pageResult.nextPageToken
+                accumulatedFallback.addAll(pageResult.items)
 
-            val fallbackMap = linkedMapOf<String, YouTubeReelItem>()
-            val orderedIds = mutableListOf<String>()
+                val unseenItems = pageResult.items.filter { it.videoId !in combinedExcluded }
+                accumulatedFresh.addAll(unseenItems)
 
-            for (i in 0 until searchItems.length()) {
-                val item = searchItems.optJSONObject(i) ?: continue
-                val idObj = item.optJSONObject("id") ?: continue
-                val videoId = idObj.optString("videoId").trim()
-                if (videoId.isBlank()) continue
-                val snippet = item.optJSONObject("snippet") ?: continue
-                val title = decodeHtmlEntities(snippet.optString("title")).ifBlank { "YouTube Short" }
-                val channel = decodeHtmlEntities(snippet.optString("channelTitle")).ifBlank { "YouTube Creator" }
-                val desc = decodeHtmlEntities(snippet.optString("description"))
-                val thumbUrl = extractBestThumbnail(snippet.optJSONObject("thumbnails"), videoId)
-
-                orderedIds.add(videoId)
-                fallbackMap[videoId] = YouTubeReelItem(
-                    videoId = videoId,
-                    title = title,
-                    channelTitle = channel,
-                    description = desc,
-                    thumbnailUrl = thumbUrl
-                )
-            }
-
-            if (orderedIds.isEmpty()) {
-                return@withContext Result.success(YouTubeReelsPage(emptyList(), nextToken))
-            }
-
-            val videosUrl = "https://www.googleapis.com/youtube/v3/videos".toHttpUrl().newBuilder()
-                .addQueryParameter("part", "snippet,contentDetails,statistics,status")
-                .addQueryParameter("id", orderedIds.joinToString(","))
-                .addQueryParameter("key", apiKey)
-                .build()
-
-            val detailsBody = client.newCall(Request.Builder().url(videosUrl).get().build()).execute().use { resp ->
-                if (resp.isSuccessful) resp.body?.string().orEmpty() else ""
-            }
-
-            if (detailsBody.isBlank()) {
-                return@withContext Result.success(
-                    YouTubeReelsPage(orderedIds.mapNotNull { fallbackMap[it] }, nextToken)
-                )
-            }
-
-            val detailsJson = JSONObject(detailsBody)
-            val detailItems = detailsJson.optJSONArray("items") ?: JSONArray()
-            val enriched = mutableListOf<YouTubeReelItem>()
-            val shortFirst = mutableListOf<YouTubeReelItem>()
-
-            for (i in 0 until detailItems.length()) {
-                val obj = detailItems.optJSONObject(i) ?: continue
-                val videoId = obj.optString("id").trim()
-                if (videoId.isBlank()) continue
-                val status = obj.optJSONObject("status")
-                if (status != null && !status.optBoolean("embeddable", true)) {
-                    continue
-                }
-                val snippet = obj.optJSONObject("snippet")
-                val stats = obj.optJSONObject("statistics")
-                val content = obj.optJSONObject("contentDetails")
-
-                val durationSec = parseIsoDurationSeconds(content?.optString("duration").orEmpty())
-                val base = fallbackMap[videoId]
-                val title = decodeHtmlEntities(snippet?.optString("title").orEmpty())
-                    .ifBlank { base?.title ?: "YouTube Short" }
-                val channel = decodeHtmlEntities(snippet?.optString("channelTitle").orEmpty())
-                    .ifBlank { base?.channelTitle ?: "YouTube Creator" }
-                val desc = decodeHtmlEntities(snippet?.optString("description").orEmpty())
-                    .ifBlank { base?.description.orEmpty() }
-                val thumb = extractBestThumbnail(snippet?.optJSONObject("thumbnails"), videoId)
-                val views = stats?.optString("viewCount")?.toLongOrNull() ?: 0L
-                val likes = stats?.optString("likeCount")?.toLongOrNull() ?: 0L
-
-                val item = YouTubeReelItem(
-                    videoId = videoId,
-                    title = title,
-                    channelTitle = channel,
-                    description = desc,
-                    thumbnailUrl = thumb,
-                    viewCount = views,
-                    likeCount = likes,
-                    durationSeconds = durationSec
-                )
-                if (durationSec in 1..95) {
-                    shortFirst.add(item)
-                } else {
-                    enriched.add(item)
+                if (accumulatedFresh.size >= 4 || currentToken.isNullOrBlank()) {
+                    break
                 }
             }
 
-            val finalList = (shortFirst + enriched).ifEmpty {
-                orderedIds.mapNotNull { fallbackMap[it] }
+            val finalItems = if (accumulatedFresh.isNotEmpty()) {
+                diversifyChannels(accumulatedFresh.distinctBy { it.videoId })
+            } else {
+                // If user has watched every top result across retries, shuffle fallback so order stays fresh
+                diversifyChannels(
+                    accumulatedFallback
+                        .distinctBy { it.videoId }
+                        .filterNot { it.videoId in excludeIds }
+                        .shuffled()
+                )
             }
-            Result.success(YouTubeReelsPage(finalList, nextToken))
+
+            Result.success(
+                YouTubeReelsPage(
+                    items = finalItems,
+                    nextPageToken = currentToken,
+                    effectiveQueryUsed = effectiveQuery
+                )
+            )
         } catch (e: Exception) {
             Result.failure(e)
         }
+    }
+
+    private fun executeSearchAndDetails(
+        apiKey: String,
+        effectiveQuery: String,
+        order: String,
+        daysBack: Int?,
+        dataSaver: Boolean,
+        maxResults: Int,
+        pageToken: String?
+    ): Result<YouTubeReelsPage> {
+        val searchUrlBuilder = "https://www.googleapis.com/youtube/v3/search".toHttpUrl().newBuilder()
+            .addQueryParameter("part", "snippet")
+            .addQueryParameter("type", "video")
+            .addQueryParameter("q", effectiveQuery)
+            .addQueryParameter("videoDuration", "short")
+            .addQueryParameter("videoEmbeddable", "true")
+            .addQueryParameter("safeSearch", "moderate")
+            .addQueryParameter("regionCode", "IN")
+            .addQueryParameter("order", order)
+            .addQueryParameter("maxResults", maxResults.coerceIn(5, 20).toString())
+            .addQueryParameter(
+                "fields",
+                "nextPageToken,items(id/videoId,snippet(title,channelTitle,thumbnails/high/url,thumbnails/medium/url))"
+            )
+            .addQueryParameter("key", apiKey)
+
+        if (!pageToken.isNullOrBlank()) {
+            searchUrlBuilder.addQueryParameter("pageToken", pageToken)
+        } else if (daysBack != null && daysBack > 0) {
+            searchUrlBuilder.addQueryParameter("publishedAfter", isoDaysAgo(daysBack))
+        }
+
+        val searchReq = Request.Builder().url(searchUrlBuilder.build()).get().build()
+        val searchBody = client.newCall(searchReq).execute().use { resp ->
+            val raw = resp.body?.string().orEmpty()
+            if (!resp.isSuccessful) {
+                return Result.failure(IllegalStateException(parseYouTubeError(resp.code, raw)))
+            }
+            raw
+        }
+
+        val searchJson = JSONObject(searchBody)
+        val nextToken = searchJson.optString("nextPageToken").takeIf { it.isNotBlank() }
+        val searchItems = searchJson.optJSONArray("items") ?: JSONArray()
+
+        val fallbackMap = linkedMapOf<String, YouTubeReelItem>()
+        val orderedIds = mutableListOf<String>()
+
+        for (i in 0 until searchItems.length()) {
+            val item = searchItems.optJSONObject(i) ?: continue
+            val idObj = item.optJSONObject("id") ?: continue
+            val videoId = idObj.optString("videoId").trim()
+            if (videoId.isBlank()) continue
+            val snippet = item.optJSONObject("snippet") ?: continue
+            val title = decodeHtmlEntities(snippet.optString("title")).ifBlank { "YouTube Short" }
+            val channel = decodeHtmlEntities(snippet.optString("channelTitle")).ifBlank { "YouTube Creator" }
+            val thumbUrl = extractBestThumbnail(snippet.optJSONObject("thumbnails"), videoId, dataSaver)
+
+            orderedIds.add(videoId)
+            fallbackMap[videoId] = YouTubeReelItem(
+                videoId = videoId,
+                title = title,
+                channelTitle = channel,
+                thumbnailUrl = thumbUrl
+            )
+        }
+
+        if (orderedIds.isEmpty()) {
+            return Result.success(YouTubeReelsPage(emptyList(), nextToken, effectiveQuery))
+        }
+
+        val videosUrl = "https://www.googleapis.com/youtube/v3/videos".toHttpUrl().newBuilder()
+            .addQueryParameter("part", "snippet,contentDetails,statistics,status")
+            .addQueryParameter("id", orderedIds.joinToString(","))
+            .addQueryParameter(
+                "fields",
+                "items(id,snippet(title,channelTitle,thumbnails/standard/url,thumbnails/high/url,thumbnails/medium/url),contentDetails/duration,statistics(viewCount,likeCount),status/embeddable)"
+            )
+            .addQueryParameter("key", apiKey)
+            .build()
+
+        val detailsBody = client.newCall(Request.Builder().url(videosUrl).get().build()).execute().use { resp ->
+            if (resp.isSuccessful) resp.body?.string().orEmpty() else ""
+        }
+
+        if (detailsBody.isBlank()) {
+            return Result.success(
+                YouTubeReelsPage(orderedIds.mapNotNull { fallbackMap[it] }, nextToken, effectiveQuery)
+            )
+        }
+
+        val detailsJson = JSONObject(detailsBody)
+        val detailItems = detailsJson.optJSONArray("items") ?: JSONArray()
+        val enriched = mutableListOf<YouTubeReelItem>()
+        val shortFirst = mutableListOf<YouTubeReelItem>()
+
+        for (i in 0 until detailItems.length()) {
+            val obj = detailItems.optJSONObject(i) ?: continue
+            val videoId = obj.optString("id").trim()
+            if (videoId.isBlank()) continue
+            val status = obj.optJSONObject("status")
+            if (status != null && !status.optBoolean("embeddable", true)) {
+                continue
+            }
+            val snippet = obj.optJSONObject("snippet")
+            val stats = obj.optJSONObject("statistics")
+            val content = obj.optJSONObject("contentDetails")
+
+            val durationSec = parseIsoDurationSeconds(content?.optString("duration").orEmpty())
+            val base = fallbackMap[videoId]
+            val title = decodeHtmlEntities(snippet?.optString("title").orEmpty())
+                .ifBlank { base?.title ?: "YouTube Short" }
+            val channel = decodeHtmlEntities(snippet?.optString("channelTitle").orEmpty())
+                .ifBlank { base?.channelTitle ?: "YouTube Creator" }
+            val thumb = extractBestThumbnail(snippet?.optJSONObject("thumbnails"), videoId, dataSaver)
+            val views = stats?.optString("viewCount")?.toLongOrNull() ?: 0L
+            val likes = stats?.optString("likeCount")?.toLongOrNull() ?: 0L
+
+            val item = YouTubeReelItem(
+                videoId = videoId,
+                title = title,
+                channelTitle = channel,
+                thumbnailUrl = thumb,
+                viewCount = views,
+                likeCount = likes,
+                durationSeconds = durationSec
+            )
+            if (durationSec in 1..95) {
+                shortFirst.add(item)
+            } else {
+                enriched.add(item)
+            }
+        }
+
+        val finalList = (shortFirst + enriched).ifEmpty {
+            orderedIds.mapNotNull { fallbackMap[it] }
+        }
+        return Result.success(YouTubeReelsPage(finalList, nextToken, effectiveQuery))
+    }
+
+    private fun nextVariantForCategory(context: Context, category: ReelCategory): QueryVariant {
+        val variants = categoryVariants[category].orEmpty()
+        if (variants.isEmpty()) return QueryVariant(category.query, "relevance", null)
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val key = "$KEY_VARIANT_PREFIX${category.name}"
+        val prevIdx = prefs.getInt(key, -1)
+        val nextIdx = (prevIdx + 1) % variants.size
+        prefs.edit().putInt(key, nextIdx).apply()
+        return variants[nextIdx]
+    }
+
+    private fun diversifyChannels(items: List<YouTubeReelItem>): List<YouTubeReelItem> {
+        if (items.size <= 2) return items
+        val remaining = items.toMutableList()
+        val result = mutableListOf<YouTubeReelItem>()
+        while (remaining.isNotEmpty()) {
+            val lastChannel = result.lastOrNull()?.channelTitle
+            val pickIdx = remaining.indexOfFirst { it.channelTitle != lastChannel }
+            val chosen = if (pickIdx >= 0) remaining.removeAt(pickIdx) else remaining.removeAt(0)
+            result.add(chosen)
+        }
+        return result
+    }
+
+    fun loadDataSaverEnabled(context: Context): Boolean {
+        return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .getBoolean(KEY_DATA_SAVER, false)
+    }
+
+    fun persistDataSaverEnabled(context: Context, enabled: Boolean) {
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+            .edit()
+            .putBoolean(KEY_DATA_SAVER, enabled)
+            .apply()
+    }
+
+    fun loadSeenIds(context: Context): Set<String> {
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val raw = prefs.getString(KEY_SEEN_IDS, null).orEmpty()
+        if (raw.isBlank()) return emptySet()
+        return try {
+            val arr = JSONArray(raw)
+            buildSet {
+                for (i in 0 until arr.length()) {
+                    val id = arr.optString(i)
+                    if (id.isNotBlank()) add(id)
+                }
+            }
+        } catch (_: Exception) {
+            emptySet()
+        }
+    }
+
+    fun markReelSeen(context: Context, videoId: String) {
+        val clean = videoId.trim()
+        if (clean.isBlank()) return
+        val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        val raw = prefs.getString(KEY_SEEN_IDS, null).orEmpty()
+        val list = mutableListOf<String>()
+        if (raw.isNotBlank()) {
+            runCatching {
+                val arr = JSONArray(raw)
+                for (i in 0 until arr.length()) {
+                    val id = arr.optString(i)
+                    if (id.isNotBlank() && id != clean) list.add(id)
+                }
+            }
+        }
+        list.add(clean)
+        val trimmed = if (list.size > MAX_SEEN_HISTORY) list.takeLast(MAX_SEEN_HISTORY) else list
+        val out = JSONArray()
+        trimmed.forEach { out.put(it) }
+        prefs.edit().putString(KEY_SEEN_IDS, out.toString()).apply()
     }
 
     fun loadLikedIds(context: Context): Set<String> {
@@ -292,15 +561,27 @@ object YouTubeReelsRepository {
         return null
     }
 
-    private fun extractBestThumbnail(thumbs: JSONObject?, videoId: String): String {
+    private fun extractBestThumbnail(thumbs: JSONObject?, videoId: String, dataSaver: Boolean): String {
         if (thumbs != null) {
-            val keys = listOf("maxres", "standard", "high", "medium", "default")
+            val keys = if (dataSaver) {
+                listOf("medium", "default", "high")
+            } else {
+                listOf("high", "standard", "medium", "default")
+            }
             for (k in keys) {
                 val url = thumbs.optJSONObject(k)?.optString("url").orEmpty()
                 if (url.isNotBlank()) return url
             }
         }
-        return "https://i.ytimg.com/vi/$videoId/hqdefault.jpg"
+        val fallbackName = if (dataSaver) "mqdefault.jpg" else "hqdefault.jpg"
+        return "https://i.ytimg.com/vi/$videoId/$fallbackName"
+    }
+
+    private fun isoDaysAgo(days: Int): String {
+        val ms = System.currentTimeMillis() - days * 86_400_000L
+        val sdf = SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", Locale.US)
+        sdf.timeZone = TimeZone.getTimeZone("UTC")
+        return sdf.format(Date(ms))
     }
 
     private fun parseYouTubeError(code: Int, rawBody: String): String {

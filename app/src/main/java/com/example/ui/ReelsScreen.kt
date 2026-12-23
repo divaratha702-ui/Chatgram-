@@ -13,7 +13,10 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -50,7 +53,9 @@ import androidx.compose.material.icons.automirrored.filled.VolumeOff
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.DataSaverOn
 import androidx.compose.material.icons.filled.Favorite
+import androidx.compose.material.icons.filled.Hd
 import androidx.compose.material.icons.filled.OpenInNew
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
@@ -63,10 +68,9 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedButton
@@ -74,6 +78,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -81,6 +86,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -122,6 +128,7 @@ fun ReelsScreen(
     selectedCategory: ReelCategory,
     searchQuery: String,
     isLoadingMore: Boolean,
+    dataSaverEnabled: Boolean,
     likedReelIds: Set<String>,
     savedReelIds: Set<String>,
     chatsState: UiState<List<ChatRoom>>,
@@ -130,6 +137,8 @@ fun ReelsScreen(
     onSearch: (String) -> Unit,
     onRefresh: () -> Unit,
     onLoadMore: () -> Unit,
+    onToggleDataSaver: () -> Unit,
+    onMarkSeen: (String) -> Unit,
     onToggleLike: (String) -> Unit,
     onToggleSave: (YouTubeReelItem) -> Unit,
     onShareToChat: (ChatRoom, YouTubeReelItem) -> Unit,
@@ -137,7 +146,6 @@ fun ReelsScreen(
     onNotify: (String) -> Unit
 ) {
     BackHandler(onBack = onBack)
-    val context = LocalContext.current
     val keyboard = LocalSoftwareKeyboardController.current
 
     LaunchedEffect(Unit) {
@@ -147,6 +155,9 @@ fun ReelsScreen(
     var showSearchBar by remember { mutableStateOf(false) }
     var searchDraft by remember(searchQuery) { mutableStateOf(searchQuery) }
     var isMuted by remember { mutableStateOf(false) }
+    var pausedReelId by remember { mutableStateOf<String?>(null) }
+    var playingVideoId by remember { mutableStateOf<String?>(null) }
+    var isFallbackWebMode by remember { mutableStateOf(false) }
     var sharingReel by remember { mutableStateOf<YouTubeReelItem?>(null) }
 
     Box(
@@ -161,10 +172,14 @@ fun ReelsScreen(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    CircularProgressIndicator(color = Color(0xFFFF3B6B))
+                    CircularProgressIndicator(
+                        color = Color(0xFFFF3B6B),
+                        strokeWidth = 2.8.dp,
+                        modifier = Modifier.size(34.dp)
+                    )
                     Text(
-                        text = "Loading Reels…",
-                        style = MaterialTheme.typography.bodyMedium,
+                        text = if (dataSaverEnabled) "Loading fresh Reels (Data Saver)…" else "Loading HD Reels…",
+                        style = MaterialTheme.typography.bodySmall,
                         color = Color.White.copy(alpha = 0.85f)
                     )
                 }
@@ -182,7 +197,7 @@ fun ReelsScreen(
                         imageVector = Icons.Filled.SmartDisplay,
                         contentDescription = null,
                         tint = Color(0xFFFF3B6B),
-                        modifier = Modifier.size(52.dp)
+                        modifier = Modifier.size(48.dp)
                     )
                     Text(
                         text = "Could not load Reels",
@@ -192,7 +207,7 @@ fun ReelsScreen(
                     )
                     Text(
                         text = reelsState.message,
-                        style = MaterialTheme.typography.bodyMedium,
+                        style = MaterialTheme.typography.bodySmall,
                         color = Color.White.copy(alpha = 0.78f)
                     )
                     Button(
@@ -222,7 +237,7 @@ fun ReelsScreen(
                             imageVector = if (selectedCategory == ReelCategory.SAVED) Icons.Filled.Bookmark else Icons.Filled.SmartDisplay,
                             contentDescription = null,
                             tint = Color.White.copy(alpha = 0.75f),
-                            modifier = Modifier.size(52.dp)
+                            modifier = Modifier.size(48.dp)
                         )
                         Text(
                             text = if (selectedCategory == ReelCategory.SAVED) {
@@ -240,7 +255,7 @@ fun ReelsScreen(
                             } else {
                                 "Try another category or search keyword."
                             },
-                            style = MaterialTheme.typography.bodyMedium,
+                            style = MaterialTheme.typography.bodySmall,
                             color = Color.White.copy(alpha = 0.72f)
                         )
                         if (selectedCategory != ReelCategory.SAVED) {
@@ -248,12 +263,23 @@ fun ReelsScreen(
                                 onClick = onRefresh,
                                 colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White)
                             ) {
-                                Text("Refresh")
+                                Text("Load Fresh Videos")
                             }
                         }
                     }
                 } else {
                     val pagerState = rememberPagerState(pageCount = { reels.size })
+                    val settledReel = reels.getOrNull(pagerState.settledPage)
+                    val activeReel = reels.getOrNull(pagerState.currentPage)
+
+                    LaunchedEffect(settledReel?.videoId) {
+                        val id = settledReel?.videoId ?: return@LaunchedEffect
+                        pausedReelId = null
+                        if (playingVideoId != id) {
+                            playingVideoId = null
+                        }
+                        onMarkSeen(id)
+                    }
 
                     LaunchedEffect(pagerState.currentPage, reels.size) {
                         if (reels.isNotEmpty() && pagerState.currentPage >= reels.lastIndex - 2) {
@@ -261,41 +287,63 @@ fun ReelsScreen(
                         }
                     }
 
+                    // Single persistent warm WebView for instant Instagram-like switching and minimal data waste
+                    val targetVideoId = settledReel?.videoId.orEmpty()
+                    val isPaused = pausedReelId == targetVideoId || sharingReel != null
+                    if (targetVideoId.isNotBlank()) {
+                        PersistentYouTubeReelPlayer(
+                            videoId = targetVideoId,
+                            isMuted = isMuted,
+                            isPaused = isPaused,
+                            dataSaverEnabled = dataSaverEnabled,
+                            onVideoPlaying = { readyId ->
+                                if (readyId == targetVideoId) {
+                                    playingVideoId = readyId
+                                }
+                            },
+                            onFallbackModeChanged = { fallback ->
+                                isFallbackWebMode = fallback
+                            },
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
+
                     VerticalPager(
                         state = pagerState,
-                        beyondViewportPageCount = 1,
+                        beyondViewportPageCount = if (dataSaverEnabled) 0 else 1,
                         key = { idx -> reels[idx].videoId },
                         modifier = Modifier
                             .fillMaxSize()
                             .testTag("reels_vertical_pager")
                     ) { pageIndex ->
                         val reel = reels[pageIndex]
-                        val isActivePage = pagerState.currentPage == pageIndex && sharingReel == null
+                        val isCurrentAndSettled = pageIndex == pagerState.currentPage &&
+                            !pagerState.isScrollInProgress &&
+                            sharingReel == null
+                        val isLiveVideoVisible = isCurrentAndSettled && playingVideoId == reel.videoId
+                        val isBufferingThisReel = isCurrentAndSettled && playingVideoId != reel.videoId
                         val isLiked = reel.videoId in likedReelIds
                         val isSaved = reel.videoId in savedReelIds
 
                         ReelPageItem(
                             reel = reel,
-                            isActivePage = isActivePage,
+                            isLiveVideoVisible = isLiveVideoVisible,
+                            isBuffering = isBufferingThisReel,
+                            isPaused = pausedReelId == reel.videoId,
+                            isFallbackWebMode = isFallbackWebMode && isCurrentAndSettled,
                             isMuted = isMuted,
                             isLiked = isLiked,
                             isSaved = isSaved,
+                            onTogglePause = {
+                                pausedReelId = if (pausedReelId == reel.videoId) null else reel.videoId
+                            },
                             onToggleMute = { isMuted = !isMuted },
                             onToggleLike = { onToggleLike(reel.videoId) },
                             onLikeIfNotLiked = {
                                 if (!isLiked) onToggleLike(reel.videoId)
                             },
                             onToggleSave = { onToggleSave(reel) },
-                            onShare = { sharingReel = reel },
-                            onOpenExternal = {
-                                runCatching {
-                                    context.startActivity(
-                                        Intent(Intent.ACTION_VIEW, Uri.parse(reel.shortsUrl))
-                                    )
-                                }.onFailure {
-                                    onNotify("Could not open YouTube link")
-                                }
-                            }
+                            onShare = { sharingReel = reel }
                         )
                     }
 
@@ -306,31 +354,44 @@ fun ReelsScreen(
                             modifier = Modifier
                                 .align(Alignment.BottomCenter)
                                 .navigationBarsPadding()
-                                .padding(bottom = 10.dp)
+                                .padding(bottom = 12.dp)
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 5.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(8.dp)
                             ) {
                                 CircularProgressIndicator(
-                                    modifier = Modifier.size(14.dp),
+                                    modifier = Modifier.size(13.dp),
                                     strokeWidth = 2.dp,
                                     color = Color.White
                                 )
                                 Text(
-                                    text = "Loading more…",
-                                    style = MaterialTheme.typography.labelSmall,
+                                    text = "Loading new Reels…",
+                                    fontSize = 11.sp,
                                     color = Color.White
                                 )
                             }
                         }
                     }
+
+                    // Slim Instagram-style buffering progress line at the very bottom
+                    if (activeReel != null && playingVideoId != activeReel.videoId && !pagerState.isScrollInProgress) {
+                        LinearProgressIndicator(
+                            color = Color.White.copy(alpha = 0.9f),
+                            trackColor = Color.White.copy(alpha = 0.18f),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(2.dp)
+                                .align(Alignment.BottomCenter)
+                                .navigationBarsPadding()
+                        )
+                    }
                 }
             }
         }
 
-        // Compact floating Instagram-style top overlay (back + title + search + slim category pills)
+        // Compact floating Instagram-style top overlay (Back + Reels + HD/Saver pill + Search + Refresh + slim pills)
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -385,7 +446,7 @@ fun ReelsScreen(
                         ) {
                             Text(
                                 text = searchQuery,
-                                style = MaterialTheme.typography.labelSmall,
+                                fontSize = 11.sp,
                                 fontWeight = FontWeight.SemiBold,
                                 color = Color.White,
                                 maxLines = 1,
@@ -397,6 +458,45 @@ fun ReelsScreen(
                 }
 
                 Row(verticalAlignment = Alignment.CenterVertically) {
+                    // Quick 1-tap Data Saver / HD Quality toggle pill
+                    Box(
+                        contentAlignment = Alignment.Center,
+                        modifier = Modifier
+                            .minimumInteractiveComponentSize()
+                            .clickable { onToggleDataSaver() }
+                            .padding(horizontal = 4.dp)
+                            .testTag("reels_data_saver_toggle")
+                    ) {
+                        Surface(
+                            shape = RoundedCornerShape(50),
+                            color = if (dataSaverEnabled) Color(0xFF10B981).copy(alpha = 0.28f)
+                            else Color.Black.copy(alpha = 0.48f),
+                            border = BorderStroke(
+                                width = 0.9.dp,
+                                color = if (dataSaverEnabled) Color(0xFF34D399) else Color.White.copy(alpha = 0.42f)
+                            )
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Icon(
+                                    imageVector = if (dataSaverEnabled) Icons.Filled.DataSaverOn else Icons.Filled.Hd,
+                                    contentDescription = if (dataSaverEnabled) "Data Saver ON" else "HD Quality ON",
+                                    tint = if (dataSaverEnabled) Color(0xFF6EE7B7) else Color.White,
+                                    modifier = Modifier.size(14.dp)
+                                )
+                                Text(
+                                    text = if (dataSaverEnabled) "Saver" else "HD",
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = if (dataSaverEnabled) Color(0xFF6EE7B7) else Color.White
+                                )
+                            }
+                        }
+                    }
+
                     IconButton(
                         onClick = { showSearchBar = !showSearchBar },
                         modifier = Modifier.testTag("reels_search_toggle")
@@ -414,7 +514,7 @@ fun ReelsScreen(
                     ) {
                         Icon(
                             imageVector = Icons.Filled.Refresh,
-                            contentDescription = "Refresh Reels",
+                            contentDescription = "Load New Reels",
                             tint = Color.White,
                             modifier = Modifier.size(21.dp)
                         )
@@ -497,7 +597,7 @@ fun ReelsScreen(
                         Surface(
                             shape = RoundedCornerShape(50),
                             color = if (selected) Color.White else Color.Black.copy(alpha = 0.42f),
-                            border = androidx.compose.foundation.BorderStroke(
+                            border = BorderStroke(
                                 width = 0.8.dp,
                                 color = if (selected) Color.White else Color.White.copy(alpha = 0.28f)
                             )
@@ -537,34 +637,31 @@ fun ReelsScreen(
 @Composable
 private fun ReelPageItem(
     reel: YouTubeReelItem,
-    isActivePage: Boolean,
+    isLiveVideoVisible: Boolean,
+    isBuffering: Boolean,
+    isPaused: Boolean,
+    isFallbackWebMode: Boolean,
     isMuted: Boolean,
     isLiked: Boolean,
     isSaved: Boolean,
+    onTogglePause: () -> Unit,
     onToggleMute: () -> Unit,
     onToggleLike: () -> Unit,
     onLikeIfNotLiked: () -> Unit,
     onToggleSave: () -> Unit,
-    onShare: () -> Unit,
-    onOpenExternal: () -> Unit
+    onShare: () -> Unit
 ) {
-    var isPaused by remember(reel.videoId) { mutableStateOf(false) }
-    var isVideoReady by remember(reel.videoId) { mutableStateOf(false) }
-    var isFallbackWebMode by remember(reel.videoId) { mutableStateOf(false) }
     var expandTitle by remember(reel.videoId) { mutableStateOf(false) }
-    var showPauseIndicator by remember { mutableStateOf(false) }
-    var heartBurstCounter by remember { mutableStateOf(0) }
+    var showPauseIndicator by remember(reel.videoId) { mutableStateOf(false) }
+    var heartBurstCounter by remember(reel.videoId) { mutableStateOf(0) }
 
     val heartScale = remember { Animatable(0f) }
     val heartAlpha = remember { Animatable(0f) }
-
-    LaunchedEffect(isActivePage) {
-        if (!isActivePage) {
-            isPaused = false
-            isVideoReady = false
-            isFallbackWebMode = false
-        }
-    }
+    val backdropAlpha by animateFloatAsState(
+        targetValue = if (isLiveVideoVisible) 0f else 1f,
+        animationSpec = tween(durationMillis = 180),
+        label = "reel_thumb_fade"
+    )
 
     LaunchedEffect(heartBurstCounter) {
         if (heartBurstCounter > 0) {
@@ -589,99 +686,85 @@ private fun ReelPageItem(
         }
     }
 
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(Color(0xFF06080E))
-    ) {
-        // High-res thumbnail backdrop (prevents blank screen while WebView loads or when offscreen)
-        AsyncImage(
-            model = reel.thumbnailUrl,
-            contentDescription = reel.title,
-            contentScale = ContentScale.Crop,
-            modifier = Modifier.fillMaxSize()
-        )
-
-        // Active YouTube Player WebView (IFrame embed with automatic in-app Shorts fallback)
-        if (isActivePage) {
-            YouTubeReelWebView(
-                videoId = reel.videoId,
-                isMuted = isMuted,
-                isPaused = isPaused,
-                onVideoPlaying = { isVideoReady = true },
-                onFallbackActivated = {
-                    isFallbackWebMode = true
-                    isVideoReady = true
-                },
-                modifier = Modifier
-                    .fillMaxSize()
-                    .alpha(if (isVideoReady) 1f else 0.01f)
-            )
-        }
-
-        // Gesture layer in IFrame mode (Single tap = pause/play, Double tap = heart burst like)
-        if (!isFallbackWebMode) {
+    Box(modifier = Modifier.fillMaxSize()) {
+        // High-res thumbnail backdrop (fades smoothly to reveal underlying WebView once video starts playing)
+        if (backdropAlpha > 0.01f) {
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .pointerInput(reel.videoId) {
-                        detectTapGestures(
-                            onTap = {
-                                isPaused = !isPaused
-                                showPauseIndicator = true
-                            },
-                            onDoubleTap = {
-                                onLikeIfNotLiked()
-                                heartBurstCounter += 1
-                            }
-                        )
-                    }
-            )
+                    .alpha(backdropAlpha)
+                    .background(Color(0xFF06080E))
+            ) {
+                AsyncImage(
+                    model = reel.thumbnailUrl,
+                    contentDescription = reel.title,
+                    contentScale = ContentScale.Crop,
+                    modifier = Modifier.fillMaxSize()
+                )
+            }
         }
 
-        // Top & bottom gradient scrims for crisp contrast
+        // Gesture layer (Single tap = pause/play, Double tap = heart burst like)
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .pointerInput(reel.videoId, isFallbackWebMode) {
+                    detectTapGestures(
+                        onTap = {
+                            onTogglePause()
+                            showPauseIndicator = true
+                        },
+                        onDoubleTap = {
+                            onLikeIfNotLiked()
+                            heartBurstCounter += 1
+                        }
+                    )
+                }
+        )
+
+        // Bottom gradient scrim for crisp readable creator & title text
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(220.dp)
+                .height(210.dp)
                 .align(Alignment.BottomCenter)
                 .background(
                     Brush.verticalGradient(
                         colors = listOf(
                             Color.Transparent,
-                            Color.Black.copy(alpha = 0.55f),
-                            Color.Black.copy(alpha = 0.88f)
+                            Color.Black.copy(alpha = 0.52f),
+                            Color.Black.copy(alpha = 0.86f)
                         )
                     )
                 )
         )
 
-        // Center loading / pause indicator
-        if (isActivePage && !isVideoReady) {
-            CircularProgressIndicator(
-                color = Color.White.copy(alpha = 0.85f),
-                strokeWidth = 3.dp,
-                modifier = Modifier
-                    .align(Alignment.Center)
-                    .size(38.dp)
-            )
-        } else if (!isFallbackWebMode && (isPaused || showPauseIndicator)) {
+        // Center pause / play indicator (keep buffering unobstructed in center; slim bar runs at bottom)
+        if (isPaused || showPauseIndicator) {
             Surface(
                 shape = CircleShape,
-                color = Color.Black.copy(alpha = 0.58f),
+                color = Color.Black.copy(alpha = 0.55f),
                 modifier = Modifier
                     .align(Alignment.Center)
-                    .size(68.dp)
+                    .size(62.dp)
             ) {
                 Box(contentAlignment = Alignment.Center) {
                     Icon(
                         imageVector = if (isPaused) Icons.Filled.PlayArrow else Icons.Filled.Pause,
                         contentDescription = if (isPaused) "Paused" else "Playing",
                         tint = Color.White,
-                        modifier = Modifier.size(36.dp)
+                        modifier = Modifier.size(32.dp)
                     )
                 }
             }
+        } else if (isBuffering && backdropAlpha > 0.5f) {
+            CircularProgressIndicator(
+                color = Color.White.copy(alpha = 0.8f),
+                strokeWidth = 2.4.dp,
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .size(30.dp)
+            )
         }
 
         // Double-tap animated heart burst
@@ -692,13 +775,13 @@ private fun ReelPageItem(
                 tint = Color(0xFFFF3B6B),
                 modifier = Modifier
                     .align(Alignment.Center)
-                    .size(104.dp)
+                    .size(100.dp)
                     .scale(heartScale.value)
                     .alpha(heartAlpha.value)
             )
         }
 
-        // Right-side sleek Instagram-style vertical action rail (no heavy circles)
+        // Right-side sleek Instagram-style vertical action rail
         Column(
             modifier = Modifier
                 .align(Alignment.BottomEnd)
@@ -737,7 +820,7 @@ private fun ReelPageItem(
             )
         }
 
-        // Bottom-left compact creator + title overlay
+        // Bottom-left compact creator + caption overlay
         Column(
             modifier = Modifier
                 .align(Alignment.BottomStart)
@@ -817,9 +900,7 @@ private fun ReelActionButton(
     onClick: () -> Unit,
     testTag: String
 ) {
-    Column(
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
         IconButton(
             onClick = onClick,
             modifier = Modifier.testTag(testTag)
@@ -962,7 +1043,6 @@ fun YouTubeReelPlayerDialog(
     var isMuted by remember(videoId) { mutableStateOf(false) }
     var isPaused by remember(videoId) { mutableStateOf(false) }
     var isReady by remember(videoId) { mutableStateOf(false) }
-    var isFallbackWebMode by remember(videoId) { mutableStateOf(false) }
 
     Dialog(
         onDismissRequest = onDismiss,
@@ -980,38 +1060,32 @@ fun YouTubeReelPlayerDialog(
                 modifier = Modifier.fillMaxSize()
             )
 
-            YouTubeReelWebView(
+            PersistentYouTubeReelPlayer(
                 videoId = videoId,
                 isMuted = isMuted,
                 isPaused = isPaused,
+                dataSaverEnabled = false,
                 onVideoPlaying = { isReady = true },
-                onFallbackActivated = {
-                    isFallbackWebMode = true
-                    isReady = true
-                },
+                onFallbackModeChanged = {},
                 modifier = Modifier
                     .fillMaxSize()
                     .alpha(if (isReady) 1f else 0.01f)
             )
 
-            if (!isFallbackWebMode) {
-                Box(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .pointerInput(videoId) {
-                            detectTapGestures(
-                                onTap = { isPaused = !isPaused }
-                            )
-                        }
-                )
-            }
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .pointerInput(videoId) {
+                        detectTapGestures(onTap = { isPaused = !isPaused })
+                    }
+            )
 
             if (!isReady) {
                 CircularProgressIndicator(
                     color = Color.White,
                     modifier = Modifier.align(Alignment.Center)
                 )
-            } else if (!isFallbackWebMode && isPaused) {
+            } else if (isPaused) {
                 Surface(
                     shape = CircleShape,
                     color = Color.Black.copy(alpha = 0.6f),
@@ -1086,24 +1160,32 @@ fun YouTubeReelPlayerDialog(
 
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
-private fun YouTubeReelWebView(
+private fun PersistentYouTubeReelPlayer(
     videoId: String,
     isMuted: Boolean,
     isPaused: Boolean,
-    onVideoPlaying: () -> Unit,
-    onFallbackActivated: () -> Unit,
+    dataSaverEnabled: Boolean,
+    onVideoPlaying: (String) -> Unit,
+    onFallbackModeChanged: (Boolean) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val safeId = remember(videoId) { videoId.replace(Regex("[^A-Za-z0-9_-]"), "") }
+    val qualityPref = if (dataSaverEnabled) "medium" else "hd1080"
     val embedOrigin = "https://chato-app.web.app"
-    var webViewRef by remember(videoId) { mutableStateOf<WebView?>(null) }
-    var hostPaused by remember(videoId) { mutableStateOf(false) }
-    var useMobileWebFallback by remember(videoId) { mutableStateOf(false) }
-    var hasStartedPlayback by remember(videoId) { mutableStateOf(false) }
 
-    DisposableEffect(lifecycleOwner, videoId) {
+    var webViewRef by remember { mutableStateOf<WebView?>(null) }
+    var hostPaused by remember { mutableStateOf(false) }
+    var useMobileWebFallback by remember { mutableStateOf(false) }
+    var hasEmbedActivity by remember(safeId) { mutableStateOf(false) }
+    var hasStartedPlayback by remember(safeId) { mutableStateOf(false) }
+    var currentTargetId by remember { mutableStateOf(safeId) }
+
+    val latestMutedState = rememberUpdatedState(isMuted)
+    val latestPausedState = rememberUpdatedState(isPaused || hostPaused)
+
+    DisposableEffect(lifecycleOwner) {
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
                 Lifecycle.Event.ON_PAUSE, Lifecycle.Event.ON_STOP -> {
@@ -1127,35 +1209,77 @@ private fun YouTubeReelWebView(
         }
     }
 
-    LaunchedEffect(videoId, useMobileWebFallback) {
-        if (!useMobileWebFallback) {
-            delay(4500L)
-            if (!hasStartedPlayback && !useMobileWebFallback) {
+    // Switch active video on the already-warm WebView without tearing down or redownloading YouTube JS
+    LaunchedEffect(safeId) {
+        currentTargetId = safeId
+        hasStartedPlayback = false
+        hasEmbedActivity = false
+        val wv = webViewRef ?: return@LaunchedEffect
+        if (useMobileWebFallback) {
+            useMobileWebFallback = false
+            onFallbackModeChanged(false)
+            wv.loadDataWithBaseURL(
+                embedOrigin,
+                buildYouTubeEmbedHtml(safeId, qualityPref, isMuted, embedOrigin),
+                "text/html",
+                "utf-8",
+                embedOrigin
+            )
+        } else {
+            val shouldPause = isPaused || hostPaused
+            wv.evaluateJavascript(
+                "if(window.chatoLoadVideo){chatoLoadVideo('$safeId','$qualityPref',$isMuted,$shouldPause);}",
+                null
+            )
+        }
+    }
+
+    // Safe fallback timer: only falls back if IFrame never starts buffering/playing
+    LaunchedEffect(safeId, useMobileWebFallback) {
+        if (!useMobileWebFallback && safeId.isNotBlank()) {
+            delay(6500L)
+            if (!hasStartedPlayback && !useMobileWebFallback && !hasEmbedActivity) {
                 useMobileWebFallback = true
-                onFallbackActivated()
+                onFallbackModeChanged(true)
                 webViewRef?.loadUrl("https://m.youtube.com/shorts/$safeId")
+            } else if (!hasStartedPlayback && !useMobileWebFallback) {
+                delay(4500L)
+                if (!hasStartedPlayback && !useMobileWebFallback) {
+                    useMobileWebFallback = true
+                    onFallbackModeChanged(true)
+                    webViewRef?.loadUrl("https://m.youtube.com/shorts/$safeId")
+                }
             }
         }
     }
 
-    LaunchedEffect(isMuted, videoId, useMobileWebFallback) {
+    LaunchedEffect(qualityPref) {
         webViewRef?.evaluateJavascript(
-            "if(window.chatoSetMuted){chatoSetMuted(${if (isMuted) "true" else "false"});}" +
-                "else{document.querySelectorAll('video').forEach(function(v){v.muted=${if (isMuted) "true" else "false"};});}",
+            "if(window.chatoSetQuality){chatoSetQuality('$qualityPref');}",
             null
         )
     }
 
-    LaunchedEffect(isPaused, hostPaused, videoId, useMobileWebFallback) {
+    LaunchedEffect(isMuted, useMobileWebFallback) {
+        val mStr = if (isMuted) "true" else "false"
+        webViewRef?.evaluateJavascript(
+            "if(window.chatoSetMuted){chatoSetMuted($mStr);}" +
+                "else{document.querySelectorAll('video').forEach(function(v){v.muted=$mStr;});}",
+            null
+        )
+    }
+
+    LaunchedEffect(isPaused, hostPaused, useMobileWebFallback) {
         val shouldPause = isPaused || hostPaused
+        val pStr = if (shouldPause) "true" else "false"
         webViewRef?.evaluateJavascript(
-            "if(window.chatoSetPaused){chatoSetPaused(${if (shouldPause) "true" else "false"});}" +
-                "else{document.querySelectorAll('video').forEach(function(v){if(${if (shouldPause) "true" else "false"})v.pause();else v.play().catch(function(){});});}",
+            "if(window.chatoSetPaused){chatoSetPaused($pStr);}" +
+                "else{document.querySelectorAll('video').forEach(function(v){if($pStr)v.pause();else v.play().catch(function(){});});}",
             null
         )
     }
 
-    DisposableEffect(videoId) {
+    DisposableEffect(Unit) {
         onDispose {
             webViewRef?.let { wv ->
                 wv.loadUrl("about:blank")
@@ -1166,82 +1290,8 @@ private fun YouTubeReelWebView(
         }
     }
 
-    val htmlPayload = remember(safeId) {
-        val initialMute = if (isMuted) 1 else 0
-        """
-        <!DOCTYPE html>
-        <html>
-        <head>
-          <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
-          <style>
-            * { margin: 0; padding: 0; box-sizing: border-box; }
-            html, body { width: 100%; height: 100%; background: #000; overflow: hidden; }
-            #player { position: fixed; inset: 0; width: 100%; height: 100%; pointer-events: none; }
-          </style>
-        </head>
-        <body>
-          <div id="player"></div>
-          <script src="https://www.youtube.com/iframe_api"></script>
-          <script>
-            var player = null;
-            var desiredMuted = ${if (isMuted) "true" else "false"};
-            var desiredPaused = false;
-            function onYouTubeIframeAPIReady() {
-              player = new YT.Player('player', {
-                videoId: '$safeId',
-                width: '100%',
-                height: '100%',
-                playerVars: {
-                  autoplay: 1,
-                  playsinline: 1,
-                  controls: 0,
-                  rel: 0,
-                  modestbranding: 1,
-                  loop: 1,
-                  playlist: '$safeId',
-                  mute: $initialMute,
-                  fs: 0,
-                  iv_load_policy: 3,
-                  enablejsapi: 1,
-                  origin: '$embedOrigin'
-                },
-                events: {
-                  onReady: function(e) {
-                    if (desiredMuted) e.target.mute(); else e.target.unMute();
-                    if (!desiredPaused) e.target.playVideo();
-                  },
-                  onStateChange: function(e) {
-                    if (e.data === 1 && window.ChatoBridge) {
-                      window.ChatoBridge.onPlaying();
-                    } else if (e.data === 0 && !desiredPaused) {
-                      e.target.seekTo(0);
-                      e.target.playVideo();
-                    }
-                  },
-                  onError: function(e) {
-                    if (window.ChatoBridge) {
-                      window.ChatoBridge.onEmbedError(e.data || -1);
-                    }
-                  }
-                }
-              });
-            }
-            window.chatoSetMuted = function(m) {
-              desiredMuted = !!m;
-              if (player && typeof player.mute === 'function') {
-                if (desiredMuted) player.mute(); else player.unMute();
-              }
-            };
-            window.chatoSetPaused = function(p) {
-              desiredPaused = !!p;
-              if (player && typeof player.pauseVideo === 'function') {
-                if (desiredPaused) player.pauseVideo(); else player.playVideo();
-              }
-            };
-          </script>
-        </body>
-        </html>
-        """.trimIndent()
+    val initialHtml = remember {
+        buildYouTubeEmbedHtml(safeId, qualityPref, isMuted, embedOrigin)
     }
 
     AndroidView(
@@ -1251,6 +1301,7 @@ private fun YouTubeReelWebView(
                 settings.apply {
                     javaScriptEnabled = true
                     domStorageEnabled = true
+                    cacheMode = WebSettings.LOAD_DEFAULT
                     mediaPlaybackRequiresUserGesture = false
                     useWideViewPort = true
                     loadWithOverviewMode = true
@@ -1282,24 +1333,32 @@ private fun YouTubeReelWebView(
                                   if (!document.getElementById('chato-shorts-css')) {
                                     var st = document.createElement('style');
                                     st.id = 'chato-shorts-css';
-                                    st.innerHTML = 'ytm-mobile-topbar-renderer,ytm-pivot-bar-renderer,#header-bar,.mobile-topbar-header,ytm-upsell-dialog-renderer,ytm-bottom-sheet-renderer,.open-app-button,ytm-reel-action-bar-view-model,.reel-player-header{display:none!important;visibility:hidden!important;} body{background:#000!important;}';
+                                    st.innerHTML = 'ytm-mobile-topbar-renderer,ytm-pivot-bar-renderer,#header-bar,.mobile-topbar-header,ytm-upsell-dialog-renderer,ytm-bottom-sheet-renderer,.open-app-button,ytm-reel-action-bar-view-model,.reel-player-header,ytm-reel-player-overlay-renderer .reel-player-header,ytm-reel-metapanel-view-model,reel-action-bar-view-model{display:none!important;visibility:hidden!important;} html,body{background:#000!important;overflow:hidden!important;} video{width:100vw!important;height:100vh!important;object-fit:cover!important;}';
                                     document.head.appendChild(st);
                                   }
+                                  window.chatoSetMuted = function(m) {
+                                    document.querySelectorAll('video').forEach(function(v){v.muted=!!m;});
+                                  };
+                                  window.chatoSetPaused = function(p) {
+                                    document.querySelectorAll('video').forEach(function(v){if(p)v.pause();else v.play().catch(function(){});});
+                                  };
                                   var attempts = 0;
                                   var timer = setInterval(function(){
                                     attempts++;
                                     var v = document.querySelector('video');
                                     if (v) {
                                       v.loop = true;
-                                      v.muted = ${if (isMuted) "true" else "false"};
-                                      v.play().catch(function(){});
-                                      if (window.ChatoBridge && !v.paused) {
-                                        window.ChatoBridge.onPlaying();
+                                      v.muted = ${if (latestMutedState.value) "true" else "false"};
+                                      if (!${if (latestPausedState.value) "true" else "false"}) {
+                                        v.play().catch(function(){});
+                                      }
+                                      if (window.ChatoBridge && !v.paused && v.readyState >= 2) {
+                                        window.ChatoBridge.onPlaying('$currentTargetId');
                                         clearInterval(timer);
                                       }
                                     }
-                                    if (attempts > 25) clearInterval(timer);
-                                  }, 250);
+                                    if (attempts > 30) clearInterval(timer);
+                                  }, 220);
                                 })();
                             """.trimIndent()
                             view?.evaluateJavascript(cleanCssAndPlayJs, null)
@@ -1309,30 +1368,181 @@ private fun YouTubeReelWebView(
                 addJavascriptInterface(
                     object {
                         @JavascriptInterface
-                        fun onPlaying() {
+                        fun onEmbedReady() {
+                            post { hasEmbedActivity = true }
+                        }
+
+                        @JavascriptInterface
+                        fun onBuffering(vid: String) {
                             post {
-                                hasStartedPlayback = true
-                                onVideoPlaying()
+                                if (vid == currentTargetId) {
+                                    hasEmbedActivity = true
+                                }
                             }
                         }
 
                         @JavascriptInterface
-                        fun onEmbedError(code: Int) {
+                        fun onPlaying(vid: String) {
                             post {
-                                if (!useMobileWebFallback) {
+                                if (vid == currentTargetId) {
+                                    hasStartedPlayback = true
+                                    onVideoPlaying(vid)
+                                }
+                            }
+                        }
+
+                        @JavascriptInterface
+                        fun onEmbedError(vid: String, code: Int) {
+                            post {
+                                if (vid == currentTargetId && !useMobileWebFallback) {
                                     useMobileWebFallback = true
-                                    onFallbackActivated()
-                                    loadUrl("https://m.youtube.com/shorts/$safeId")
+                                    onFallbackModeChanged(true)
+                                    loadUrl("https://m.youtube.com/shorts/$currentTargetId")
                                 }
                             }
                         }
                     },
                     "ChatoBridge"
                 )
-                loadDataWithBaseURL(embedOrigin, htmlPayload, "text/html", "utf-8", embedOrigin)
+                loadDataWithBaseURL(embedOrigin, initialHtml, "text/html", "utf-8", embedOrigin)
                 webViewRef = this
             }
         },
         modifier = modifier
     )
+}
+
+private fun buildYouTubeEmbedHtml(
+    initialVideoId: String,
+    qualityPref: String,
+    isMuted: Boolean,
+    embedOrigin: String
+): String {
+    val initialMute = if (isMuted) 1 else 0
+    return """
+    <!DOCTYPE html>
+    <html>
+    <head>
+      <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+      <style>
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        html, body { width: 100%; height: 100%; background: #000; overflow: hidden; }
+        #player { position: fixed; inset: 0; width: 100vw; height: 100vh; pointer-events: none; }
+      </style>
+    </head>
+    <body>
+      <div id="player"></div>
+      <script src="https://www.youtube.com/iframe_api"></script>
+      <script>
+        var player = null;
+        var playerReady = false;
+        var initialVideoId = '$initialVideoId';
+        var chatoTargetVideoId = '$initialVideoId';
+        var chatoQualityPref = '$qualityPref';
+        var chatoDesiredMuted = ${if (isMuted) "true" else "false"};
+        var chatoDesiredPaused = false;
+
+        function applyQuality(target) {
+          if (!target) return;
+          if (typeof target.setPlaybackQuality === 'function') {
+            target.setPlaybackQuality(chatoQualityPref);
+          }
+          if (typeof target.setPlaybackQualityRange === 'function') {
+            if (chatoQualityPref === 'hd1080') {
+              target.setPlaybackQualityRange('hd720', 'hd1080');
+            } else {
+              target.setPlaybackQualityRange('small', 'medium');
+            }
+          }
+        }
+
+        function onYouTubeIframeAPIReady() {
+          player = new YT.Player('player', {
+            videoId: initialVideoId,
+            width: '100%',
+            height: '100%',
+            playerVars: {
+              autoplay: 1,
+              playsinline: 1,
+              controls: 0,
+              rel: 0,
+              modestbranding: 1,
+              loop: 1,
+              playlist: initialVideoId,
+              mute: $initialMute,
+              fs: 0,
+              iv_load_policy: 3,
+              vq: chatoQualityPref,
+              enablejsapi: 1,
+              origin: '$embedOrigin'
+            },
+            events: {
+              onReady: function(e) {
+                playerReady = true;
+                if (window.ChatoBridge) window.ChatoBridge.onEmbedReady();
+                if (chatoDesiredMuted) e.target.mute(); else e.target.unMute();
+                applyQuality(e.target);
+                if (chatoTargetVideoId && chatoTargetVideoId !== initialVideoId) {
+                  e.target.loadVideoById({ videoId: chatoTargetVideoId, suggestedQuality: chatoQualityPref });
+                } else if (!chatoDesiredPaused) {
+                  e.target.playVideo();
+                }
+              },
+              onStateChange: function(e) {
+                if (e.data === 3 && window.ChatoBridge) {
+                  window.ChatoBridge.onBuffering(chatoTargetVideoId);
+                } else if (e.data === 1) {
+                  applyQuality(e.target);
+                  if (window.ChatoBridge) window.ChatoBridge.onPlaying(chatoTargetVideoId);
+                } else if (e.data === 0 && !chatoDesiredPaused) {
+                  e.target.seekTo(0);
+                  e.target.playVideo();
+                }
+              },
+              onError: function(e) {
+                if (window.ChatoBridge) {
+                  window.ChatoBridge.onEmbedError(chatoTargetVideoId, e.data || -1);
+                }
+              }
+            }
+          });
+        }
+
+        window.chatoLoadVideo = function(vid, quality, muted, paused) {
+          chatoTargetVideoId = vid;
+          chatoQualityPref = quality || chatoQualityPref;
+          chatoDesiredMuted = !!muted;
+          chatoDesiredPaused = !!paused;
+          if (playerReady && player && typeof player.loadVideoById === 'function') {
+            if (chatoDesiredMuted) player.mute(); else player.unMute();
+            player.loadVideoById({ videoId: vid, suggestedQuality: chatoQualityPref });
+            applyQuality(player);
+            if (chatoDesiredPaused && typeof player.pauseVideo === 'function') {
+              player.pauseVideo();
+            }
+          }
+        };
+
+        window.chatoSetQuality = function(q) {
+          chatoQualityPref = q || 'hd1080';
+          if (playerReady && player) applyQuality(player);
+        };
+
+        window.chatoSetMuted = function(m) {
+          chatoDesiredMuted = !!m;
+          if (playerReady && player && typeof player.mute === 'function') {
+            if (chatoDesiredMuted) player.mute(); else player.unMute();
+          }
+        };
+
+        window.chatoSetPaused = function(p) {
+          chatoDesiredPaused = !!p;
+          if (playerReady && player && typeof player.pauseVideo === 'function') {
+            if (chatoDesiredPaused) player.pauseVideo(); else player.playVideo();
+          }
+        };
+      </script>
+    </body>
+    </html>
+    """.trimIndent()
 }

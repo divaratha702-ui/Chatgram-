@@ -42,6 +42,7 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.DarkMode
+import androidx.compose.material.icons.filled.DataSaverOn
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Fingerprint
@@ -120,6 +121,8 @@ fun ProfileScreen(
     onSetAccountPrivacy: (Boolean) -> Unit,
     onUnblockUser: (String) -> Unit,
     onOpenCallHistory: () -> Unit,
+    reelsDataSaverEnabled: Boolean = false,
+    onToggleReelsDataSaver: (Boolean) -> Unit = {},
     onNotify: (String) -> Unit
 ) {
     val context = LocalContext.current
@@ -355,6 +358,53 @@ fun ProfileScreen(
                                 tag = "open_call_history_button",
                                 onClick = onOpenCallHistory
                             )
+                            HorizontalDivider(
+                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f),
+                                modifier = Modifier.padding(horizontal = 16.dp)
+                            )
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { onToggleReelsDataSaver(!reelsDataSaverEnabled) }
+                                    .padding(horizontal = 16.dp, vertical = 14.dp)
+                                    .testTag("profile_reels_data_saver_row"),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Surface(
+                                    shape = CircleShape,
+                                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f),
+                                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)),
+                                    modifier = Modifier.size(40.dp)
+                                ) {
+                                    Box(contentAlignment = Alignment.Center) {
+                                        Icon(
+                                            imageVector = Icons.Filled.DataSaverOn,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(20.dp)
+                                        )
+                                    }
+                                }
+                                Spacer(modifier = Modifier.width(14.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "Reels Data Saver",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                    Text(
+                                        text = if (reelsDataSaverEnabled) "ON · 360p & no preload (saves net)"
+                                        else "OFF · HD 720p/1080p Reels",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                Switch(
+                                    checked = reelsDataSaverEnabled,
+                                    onCheckedChange = onToggleReelsDataSaver,
+                                    modifier = Modifier.testTag("profile_reels_data_saver_switch")
+                                )
+                            }
                         }
                     }
 

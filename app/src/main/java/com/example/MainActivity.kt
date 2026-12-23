@@ -204,6 +204,11 @@ fun ChatgramMainShell(
     val isAppLocked by viewModel.isAppLocked.collectAsStateWithLifecycle()
     val isBusy by viewModel.isBusy.collectAsStateWithLifecycle()
 
+    val shellContext = LocalContext.current
+    LaunchedEffect(shellContext) {
+        viewModel.hydrateReelsPrefs(shellContext)
+    }
+
     LaunchedEffect(userAccount?.userId, pendingCredentials) {
         val account = userAccount ?: return@LaunchedEffect
         val pending = pendingCredentials ?: return@LaunchedEffect
@@ -664,6 +669,7 @@ private fun ChatgramApprovedContent(
                         val selectedCategory by viewModel.selectedReelCategory.collectAsStateWithLifecycle()
                         val reelSearchQuery by viewModel.reelSearchQuery.collectAsStateWithLifecycle()
                         val isLoadingMore by viewModel.isLoadingMoreReels.collectAsStateWithLifecycle()
+                        val dataSaverEnabled by viewModel.reelsDataSaver.collectAsStateWithLifecycle()
                         val likedReelIds by viewModel.likedReelIds.collectAsStateWithLifecycle()
                         val savedReels by viewModel.savedReels.collectAsStateWithLifecycle()
                         val savedIds = remember(savedReels) { savedReels.map { it.videoId }.toSet() }
@@ -674,14 +680,17 @@ private fun ChatgramApprovedContent(
                             selectedCategory = selectedCategory,
                             searchQuery = reelSearchQuery,
                             isLoadingMore = isLoadingMore,
+                            dataSaverEnabled = dataSaverEnabled,
                             likedReelIds = likedReelIds,
                             savedReelIds = savedIds,
                             chatsState = chatsState,
                             onLoadIfNeeded = { viewModel.loadReelsIfNeeded(context) },
                             onSelectCategory = { cat -> viewModel.selectReelCategory(context, cat) },
-                            onSearch = viewModel::searchReels,
-                            onRefresh = viewModel::refreshReels,
-                            onLoadMore = viewModel::loadMoreReels,
+                            onSearch = { q -> viewModel.searchReels(context, q) },
+                            onRefresh = { viewModel.refreshReels(context) },
+                            onLoadMore = { viewModel.loadMoreReels(context) },
+                            onToggleDataSaver = { viewModel.setReelsDataSaver(context, !dataSaverEnabled) },
+                            onMarkSeen = { vid -> viewModel.markReelSeen(context, vid) },
                             onToggleLike = { vid -> viewModel.toggleReelLike(context, vid) },
                             onToggleSave = { reel -> viewModel.toggleReelSave(context, reel) },
                             onShareToChat = viewModel::shareReelToChat,
@@ -730,6 +739,7 @@ private fun ChatgramApprovedContent(
 
                     composable(ROUTE_PROFILE) {
                         val chatsList = (chatsState as? UiState.Success)?.data.orEmpty()
+                        val reelsDataSaverEnabled by viewModel.reelsDataSaver.collectAsStateWithLifecycle()
                         ProfileScreen(
                             userAccount = account,
                             publicProfile = publicProfile,
@@ -746,6 +756,8 @@ private fun ChatgramApprovedContent(
                                     launchSingleTop = true
                                 }
                             },
+                            reelsDataSaverEnabled = reelsDataSaverEnabled,
+                            onToggleReelsDataSaver = { enabled -> viewModel.setReelsDataSaver(context, enabled) },
                             onNotify = { msg -> scope.launch { snackbarHostState.showSnackbar(msg) } }
                         )
                     }

@@ -101,9 +101,13 @@ class ChatgramViewModel(
     private val _savedReels = MutableStateFlow<List<YouTubeReelItem>>(emptyList())
     val savedReels: StateFlow<List<YouTubeReelItem>> = _savedReels.asStateFlow()
 
+    private val _reelsDataSaver = MutableStateFlow(false)
+    val reelsDataSaver: StateFlow<Boolean> = _reelsDataSaver.asStateFlow()
+
     private var nextReelsPageToken: String? = null
     private var lastReelsQueryUsed: String? = null
     private var reelsPrefsHydrated = false
+    private val sessionShownReelIds = mutableSetOf<String>()
 
     val userAccount: StateFlow<UserAccount?> = repository.observeUserAccount(currentUserId)
         .catch { error ->
@@ -1220,6 +1224,22 @@ class ChatgramViewModel(
         reelsPrefsHydrated = true
         _likedReelIds.value = YouTubeReelsRepository.loadLikedIds(context)
         _savedReels.value = YouTubeReelsRepository.loadSavedReels(context)
+        _reelsDataSaver.value = YouTubeReelsRepository.loadDataSaverEnabled(context)
+    }
+
+    fun setReelsDataSaver(context: Context, enabled: Boolean) {
+        _reelsDataSaver.value = enabled
+        YouTubeReelsRepository.persistDataSaverEnabled(context, enabled)
+        _events.tryEmit(
+            if (enabled) "Data Saver ON · Saves mobile data (360p, no preload)"
+            else "HD Quality ON · Crisp 720p/1080p Reels"
+        )
+    }
+
+    fun markReelSeen(context: Context, videoId: String) {
+        if (videoId.isBlank()) return
+        sessionShownReelIds.add(videoId)
+        YouTubeReelsRepository.markReelSeen(context, videoId)
     }
 
     fun loadReelsIfNeeded(context: Context) {
@@ -1230,8 +1250,12 @@ class ChatgramViewModel(
         }
         val current = _reelsState.value
         if (current is UiState.Success && current.data.isNotEmpty()) return
-        val activeQuery = _reelSearchQuery.value.ifBlank { _selectedReelCategory.value.query }
-        fetchReelsPage(query = activeQuery, reset = true)
+        val search = _reelSearchQuery.value
+        if (search.isNotBlank()) {
+            fetchReelsPage(context = context, query = search, category = null, reset = true)
+        } else {
+            fetchReelsPage(context = context, query = null, category = _selectedReelCategory.value, reset = true)
+        }
     }
 
     fun selectReelCategory(context: Context, category: ReelCategory) {
@@ -1244,10 +1268,11 @@ class ChatgramViewModel(
             _reelsState.value = UiState.Success(_savedReels.value)
             return
         }
-        fetchReelsPage(query = category.query, reset = true)
+        fetchReelsPage(context = context, query = null, category = category, reset = true)
     }
 
-    fun searchReels(query: String) {
+    fun searchReels(context: Context, query: String) {
+        hydrateReelsPrefs(context)
         val trimmed = query.trim()
         _reelSearchQuery.value = trimmed
         if (trimmed.isBlank()) {
@@ -1255,48 +1280,104 @@ class ChatgramViewModel(
             if (cat == ReelCategory.SAVED) {
                 _reelsState.value = UiState.Success(_savedReels.value)
             } else {
-                fetchReelsPage(query = cat.query, reset = true)
+                fetchReelsPage(context = context, query = null, category = cat, reset = true)
             }
             return
         }
         if (_selectedReelCategory.value == ReelCategory.SAVED) {
             _selectedReelCategory.value = ReelCategory.TRENDING
         }
-        fetchReelsPage(query = trimmed, reset = true)
+        fetchReelsPage(context = context, query = trimmed, category = null, reset = true)
     }
 
-    fun refreshReels() {
+    fun refreshReels(context: Context) {
+        hydrateReelsPrefs(context)
         val cat = _selectedReelCategory.value
         if (cat == ReelCategory.SAVED) {
             _reelsState.value = UiState.Success(_savedReels.value)
             return
         }
-        val activeQuery = _reelSearchQuery.value.ifBlank { cat.query }
-        fetchReelsPage(query = activeQuery, reset = true)
+        val search = _reelSearchQuery.value
+        if (search.isNotBlank()) {
+            fetchReelsPage(context = context, query = search, category = null, reset = true)
+        } else {
+            fetchReelsPage(context = context, query = null, category = cat, reset = true)
+        }
     }
 
-    fun loadMoreReels() {
+    fun loadMoreReels(context: Context) {
         if (_selectedReelCategory.value == ReelCategory.SAVED) return
         val token = nextReelsPageToken ?: return
         if (_isLoadingMoreReels.value) return
-        val activeQuery = lastReelsQueryUsed ?: _reelSearchQuery.value.ifBlank { _selectedReelCategory.value.query }
-        fetchReelsPage(query = activeQuery, reset = false, pageToken = token)
+        val search = _reelSearchQuery.value
+        if (search.isNotBlank()) {
+            fetchReelsPage(context = context, query = search, category = null, reset = false, pageToken = token)
+        } else {
+            fetchReelsPage(
+                context = context,
+                query = lastReelsQueryUsed,
+                category = _selectedReelCategory.value,
+                reset = false,
+                pageToken = token
+            )
+        }
     }
 
-    private fun fetchReelsPage(query: String, reset: Boolean, pageToken: String? = null) {
+    private fun fetchReelsPage(
+        context: Context,
+        query: String?,
+        category: ReelCategory?,
+        reset: Boolean,
+        pageToken: String? = null
+    ) {
         viewModelScope.launch {
             if (reset) {
                 _reelsState.value = UiState.Loading
                 nextReelsPageToken = null
+                if (category != null) lastReelsQueryUsed = null
             } else {
                 _isLoadingMoreReels.value = true
             }
-            lastReelsQueryUsed = query
-            YouTubeReelsRepository.fetchShorts(query = query, pageToken = pageToken)
+
+            val dataSaver = _reelsDataSaver.value
+            val result = if (category != null && query.isNullOrBlank()) {
+                YouTubeReelsRepository.fetchFreshCategoryShorts(
+                    context = context,
+                    category = category,
+                    dataSaver = dataSaver,
+                    excludeIds = sessionShownReelIds,
+                    pageToken = pageToken,
+                    lockedQuery = lastReelsQueryUsed
+                )
+            } else {
+                val effectiveQuery = query?.takeIf { it.isNotBlank() } ?: category?.query ?: ReelCategory.TRENDING.query
+                if (category != null && !reset && lastReelsQueryUsed != null) {
+                    YouTubeReelsRepository.fetchFreshCategoryShorts(
+                        context = context,
+                        category = category,
+                        dataSaver = dataSaver,
+                        excludeIds = sessionShownReelIds,
+                        pageToken = pageToken,
+                        lockedQuery = lastReelsQueryUsed
+                    )
+                } else {
+                    YouTubeReelsRepository.fetchShorts(
+                        context = context,
+                        query = effectiveQuery,
+                        pageToken = pageToken,
+                        dataSaver = dataSaver,
+                        excludeIds = sessionShownReelIds
+                    )
+                }
+            }
+
+            result
                 .onSuccess { page ->
                     nextReelsPageToken = page.nextPageToken
+                    lastReelsQueryUsed = page.effectiveQueryUsed
                     val existing = if (reset) emptyList() else (_reelsState.value as? UiState.Success)?.data.orEmpty()
                     val merged = (existing + page.items).distinctBy { it.videoId }
+                    merged.forEach { sessionShownReelIds.add(it.videoId) }
                     _reelsState.value = UiState.Success(merged)
                 }
                 .onFailure { err ->
