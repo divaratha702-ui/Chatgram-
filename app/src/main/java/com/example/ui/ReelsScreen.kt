@@ -111,6 +111,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.zIndex
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -284,18 +285,34 @@ fun ReelsScreen(
                     val pagerState = rememberPagerState(pageCount = { reels.size })
                     val settledReel = reels.getOrNull(pagerState.settledPage)
                     val activeVideoId = settledReel?.videoId
+                    val nextReel = if (!dataSaverEnabled) reels.getOrNull(pagerState.settledPage + 1) else null
 
                     var isPaused by remember(activeVideoId) { mutableStateOf(false) }
-                    var isVideoReady by remember(activeVideoId) { mutableStateOf(false) }
-                    var pageLoaded by remember(activeVideoId) { mutableStateOf(false) }
-                    var forceRevealPlayer by remember(activeVideoId) { mutableStateOf(false) }
                     var manualPlayKick by remember(activeVideoId) { mutableStateOf(0) }
-                    var loadError by remember(activeVideoId) { mutableStateOf<String?>(null) }
-                    var isTimedOut by remember(activeVideoId) { mutableStateOf(false) }
-                    var reloadKey by remember(activeVideoId) { mutableStateOf(0) }
+                    var readyVideoIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+                    var loadedVideoIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+                    var forceRevealVideoIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+                    var errorByVideoId by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
+                    var timedOutVideoIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+                    var reloadNonceByVideo by remember { mutableStateOf<Map<String, Int>>(emptyMap()) }
+
+                    val allowPreload = activeVideoId != null && (activeVideoId in readyVideoIds || activeVideoId in loadedVideoIds)
+                    val preloadVideoId = if (allowPreload) nextReel?.videoId?.takeIf { it != activeVideoId } else null
+
+                    val isVideoReady = activeVideoId != null && activeVideoId in readyVideoIds
+                    val pageLoaded = activeVideoId != null && activeVideoId in loadedVideoIds
+                    val forceRevealPlayer = activeVideoId != null && activeVideoId in forceRevealVideoIds
+                    val loadError = activeVideoId?.let { errorByVideoId[it] }
+                    val isTimedOut = activeVideoId != null && activeVideoId in timedOutVideoIds
+                    val activeReloadNonce = activeVideoId?.let { reloadNonceByVideo[it] } ?: 0
 
                     val listSignature = remember(reels) { reels.take(3).joinToString(",") { it.videoId } }
                     LaunchedEffect(listSignature) {
+                        readyVideoIds = emptySet()
+                        loadedVideoIds = emptySet()
+                        forceRevealVideoIds = emptySet()
+                        errorByVideoId = emptyMap()
+                        timedOutVideoIds = emptySet()
                         if (pagerState.currentPage != 0) {
                             pagerState.scrollToPage(0)
                         }
@@ -307,18 +324,20 @@ fun ReelsScreen(
                     }
 
                     LaunchedEffect(activeVideoId, pageLoaded, isVideoReady, loadError) {
-                        if (activeVideoId != null && pageLoaded && !isVideoReady && loadError == null) {
+                        val id = activeVideoId ?: return@LaunchedEffect
+                        if (pageLoaded && !isVideoReady && loadError == null) {
                             delay(2_200L)
-                            forceRevealPlayer = true
+                            forceRevealVideoIds = forceRevealVideoIds + id
                         }
                     }
 
-                    LaunchedEffect(activeVideoId, reloadKey, pageLoaded, isVideoReady, loadError) {
-                        if (activeVideoId != null && !pageLoaded && !isVideoReady && loadError == null) {
-                            isTimedOut = false
+                    LaunchedEffect(activeVideoId, activeReloadNonce, pageLoaded, isVideoReady, loadError) {
+                        val id = activeVideoId ?: return@LaunchedEffect
+                        if (!pageLoaded && !isVideoReady && loadError == null) {
+                            timedOutVideoIds = timedOutVideoIds - id
                             delay(8_500L)
-                            if (!pageLoaded && !isVideoReady && loadError == null) {
-                                isTimedOut = true
+                            if (id !in loadedVideoIds && id !in readyVideoIds && errorByVideoId[id] == null) {
+                                timedOutVideoIds = timedOutVideoIds + id
                             }
                         }
                     }
@@ -329,27 +348,46 @@ fun ReelsScreen(
                         }
                     }
 
-                    // Host the WebView OUTSIDE VerticalPager so Pager's graphicsLayer/RenderNode never blacks out video frames
-                    if (activeVideoId != null && sharingReel == null) {
-                        key(activeVideoId, reloadKey) {
+                    // Opaque separator sits between preload WebView (zIndex 0f) and active WebView (zIndex 1f).
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .zIndex(0.5f)
+                            .background(Color(0xFF06080E))
+                    )
+
+                    // 2-slot WebView pool hosted OUTSIDE VerticalPager in a single keyed loop so Compose
+                    // promotes the preloaded WebView to active without destroying or reloading it on swipe.
+                    val slotVideos = remember(preloadVideoId, activeVideoId) {
+                        buildList {
+                            if (preloadVideoId != null) add(preloadVideoId to true)
+                            if (activeVideoId != null) add(activeVideoId to false)
+                        }
+                    }
+                    for ((slotVideoId, isPreloadSlot) in slotVideos) {
+                        val slotNonce = reloadNonceByVideo[slotVideoId] ?: 0
+                        key(slotVideoId, slotNonce) {
                             YouTubeReelWebView(
-                                videoId = activeVideoId,
-                                isMuted = isMuted,
-                                isPaused = isPaused,
-                                playKick = manualPlayKick,
-                                onPageLoaded = { pageLoaded = true },
+                                videoId = slotVideoId,
+                                isMuted = if (isPreloadSlot) true else isMuted,
+                                isPaused = if (isPreloadSlot) true else (isPaused || sharingReel != null),
+                                isPreloading = isPreloadSlot,
+                                playKick = if (isPreloadSlot) 0 else manualPlayKick,
+                                onPageLoaded = { loadedVideoIds = loadedVideoIds + slotVideoId },
                                 onVideoPlaying = {
-                                    loadError = null
-                                    isTimedOut = false
-                                    pageLoaded = true
-                                    isVideoReady = true
+                                    errorByVideoId = errorByVideoId - slotVideoId
+                                    timedOutVideoIds = timedOutVideoIds - slotVideoId
+                                    loadedVideoIds = loadedVideoIds + slotVideoId
+                                    readyVideoIds = readyVideoIds + slotVideoId
                                 },
                                 onLoadError = { message ->
-                                    if (!isVideoReady) {
-                                        loadError = message
+                                    if (slotVideoId !in readyVideoIds) {
+                                        errorByVideoId = errorByVideoId + (slotVideoId to message)
                                     }
                                 },
-                                modifier = Modifier.fillMaxSize()
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .zIndex(if (isPreloadSlot) 0f else 1f)
                             )
                         }
                     }
@@ -360,6 +398,7 @@ fun ReelsScreen(
                         key = { idx -> reels[idx].videoId },
                         modifier = Modifier
                             .fillMaxSize()
+                            .zIndex(2f)
                             .testTag("reels_vertical_pager")
                     ) { pageIndex ->
                         val reel = reels[pageIndex]
@@ -384,12 +423,13 @@ fun ReelsScreen(
                             },
                             onTogglePause = { isPaused = !isPaused },
                             onRetry = {
-                                loadError = null
-                                isTimedOut = false
-                                pageLoaded = false
-                                forceRevealPlayer = false
-                                isVideoReady = false
-                                reloadKey += 1
+                                val id = reel.videoId
+                                errorByVideoId = errorByVideoId - id
+                                timedOutVideoIds = timedOutVideoIds - id
+                                loadedVideoIds = loadedVideoIds - id
+                                forceRevealVideoIds = forceRevealVideoIds - id
+                                readyVideoIds = readyVideoIds - id
+                                reloadNonceByVideo = reloadNonceByVideo + (id to ((reloadNonceByVideo[id] ?: 0) + 1))
                             },
                             onToggleMute = { isMuted = !isMuted },
                             onToggleLike = { onToggleLike(reel.videoId) },
@@ -407,6 +447,7 @@ fun ReelsScreen(
                             color = Color.Black.copy(alpha = 0.65f),
                             modifier = Modifier
                                 .align(Alignment.BottomCenter)
+                                .zIndex(3f)
                                 .navigationBarsPadding()
                                 .padding(bottom = 12.dp)
                         ) {
@@ -437,6 +478,7 @@ fun ReelsScreen(
             modifier = Modifier
                 .fillMaxWidth()
                 .align(Alignment.TopCenter)
+                .zIndex(3f)
                 .background(
                     Brush.verticalGradient(
                         colors = listOf(
@@ -1292,6 +1334,7 @@ private fun YouTubeReelWebView(
     videoId: String,
     isMuted: Boolean,
     isPaused: Boolean,
+    isPreloading: Boolean = false,
     playKick: Int,
     onPageLoaded: () -> Unit,
     onVideoPlaying: () -> Unit,
@@ -1305,8 +1348,9 @@ private fun YouTubeReelWebView(
     var webViewRef by remember(videoId) { mutableStateOf<WebView?>(null) }
     var hostPaused by remember(videoId) { mutableStateOf(false) }
 
-    val latestMutedState = rememberUpdatedState(isMuted)
+    val latestMutedState = rememberUpdatedState(isMuted || isPreloading)
     val latestPausedState = rememberUpdatedState(isPaused || hostPaused)
+    val latestPreloadingState = rememberUpdatedState(isPreloading)
 
     DisposableEffect(lifecycleOwner, videoId) {
         val observer = LifecycleEventObserver { _, event ->
@@ -1319,7 +1363,7 @@ private fun YouTubeReelWebView(
                 Lifecycle.Event.ON_RESUME -> {
                     hostPaused = false
                     webViewRef?.onResume()
-                    if (!isPaused) {
+                    if (!isPaused && !isPreloading) {
                         webViewRef?.evaluateJavascript("if(window.chatoSetPaused){chatoSetPaused(false);}", null)
                     }
                 }
@@ -1341,21 +1385,13 @@ private fun YouTubeReelWebView(
         }
     }
 
-    LaunchedEffect(isMuted, videoId) {
-        val mStr = if (isMuted) "true" else "false"
+    LaunchedEffect(isPreloading, isPaused, isMuted, hostPaused, videoId) {
+        val effectiveMuted = if (isMuted || isPreloading) "true" else "false"
+        val effectivePaused = if (isPaused || hostPaused || isPreloading) "true" else "false"
+        val preloadingFlag = if (isPreloading) "true" else "false"
         webViewRef?.evaluateJavascript(
-            "if(window.chatoSetMuted){chatoSetMuted($mStr);}" +
-                "else{document.querySelectorAll('video').forEach(function(v){v.muted=$mStr;});}",
-            null
-        )
-    }
-
-    LaunchedEffect(isPaused, hostPaused, videoId) {
-        val shouldPause = isPaused || hostPaused
-        val pStr = if (shouldPause) "true" else "false"
-        webViewRef?.evaluateJavascript(
-            "if(window.chatoSetPaused){chatoSetPaused($pStr);}" +
-                "else{document.querySelectorAll('video').forEach(function(v){if($pStr)v.pause();else v.play().catch(function(){});});}",
+            "if(window.chatoSyncState){chatoSyncState($preloadingFlag,$effectiveMuted,$effectivePaused);}" +
+                "else{window.__chatoPreloading=$preloadingFlag;window.__chatoMuted=$effectiveMuted;window.__chatoPaused=$effectivePaused;}",
             null
         )
     }
@@ -1442,17 +1478,63 @@ private fun YouTubeReelWebView(
                             val cleanCssAndPlayJs = """
                                 (function(){
                                   window.__chatoReported = false;
+                                  window.__chatoPreloading = ${if (latestPreloadingState.value) "true" else "false"};
                                   window.__chatoMuted = ${if (latestMutedState.value) "true" else "false"};
                                   window.__chatoPaused = ${if (latestPausedState.value) "true" else "false"};
+                                  window.__chatoPrebuffered = false;
                                   if (!document.getElementById('chato-shorts-css')) {
                                     var st = document.createElement('style');
                                     st.id = 'chato-shorts-css';
-                                    st.innerHTML = 'ytm-mobile-topbar-renderer,ytm-pivot-bar-renderer,#header-bar,.mobile-topbar-header,ytm-upsell-dialog-renderer,ytm-bottom-sheet-renderer,.open-app-button,ytm-reel-action-bar-view-model,reel-action-bar-view-model,ytm-reel-player-header-renderer,reel-player-header-renderer,.reel-player-header,ytm-reel-player-overlay-renderer .reel-player-header,ytm-reel-player-overlay-renderer .reel-player-footer,ytm-reel-metapanel-view-model,.reel-player-overlay-main-content .metadata-container,ytm-shorts-player-controls,.YtmReelPlayerHeaderRenderer,.ytp-cued-thumbnail-overlay,.ytp-spinner{display:none!important;visibility:hidden!important;}';
+                                    st.innerHTML = 'html,body,#player-container-id,#movie_player,.html5-video-player,.html5-video-container{background:transparent!important;}ytm-mobile-topbar-renderer,ytm-pivot-bar-renderer,#header-bar,.mobile-topbar-header,ytm-upsell-dialog-renderer,ytm-bottom-sheet-renderer,.open-app-button,ytm-reel-player-overlay-renderer,reel-player-overlay-renderer,.reel-player-overlay-main-content,.reel-player-overlay-actions,ytm-reel-action-bar-view-model,reel-action-bar-view-model,ytm-reel-player-header-renderer,reel-player-header-renderer,.reel-player-header,.reel-player-footer,ytm-reel-metapanel-view-model,ytm-reel-channel-bar-view-model,ytm-subscribe-button-renderer,like-button-view-model,ytm-shorts-player-controls,.YtmReelPlayerHeaderRenderer,.ytp-caption-window-container,.caption-window,.ytp-unmute,.ytm-unmute-button,ytm-shorts-unmute-button-renderer,[class*="unmute" i],[aria-label*="unmute" i],[aria-label*="Unmute"],.ytp-chrome-top,.ytp-chrome-bottom,.ytp-watermark,.ytp-cued-thumbnail-overlay,.ytp-spinner{display:none!important;visibility:hidden!important;opacity:0!important;pointer-events:none!important;}';
                                     document.head.appendChild(st);
+                                  }
+                                  function applyAudioToPlayer(m) {
+                                    var mp = document.getElementById('movie_player');
+                                    if (!m) {
+                                      var ub = document.querySelector('.ytp-unmute, .ytm-unmute-button, ytm-shorts-unmute-button-renderer button, button[aria-label*="unmute" i]');
+                                      if (ub && ub.click && ub.dataset.chatoClicked !== '1') {
+                                        ub.dataset.chatoClicked = '1';
+                                        try { ub.click(); } catch (e) {}
+                                      }
+                                    }
+                                    if (mp) {
+                                      try {
+                                        if (m && typeof mp.mute === 'function') mp.mute();
+                                        else if (!m && typeof mp.unMute === 'function') {
+                                          mp.unMute();
+                                          if (typeof mp.setVolume === 'function') mp.setVolume(100);
+                                        }
+                                      } catch (e) {}
+                                    }
+                                    document.querySelectorAll('video').forEach(function(v){
+                                      v.muted = !!m;
+                                      if (!m && v.volume < 0.9) v.volume = 1.0;
+                                    });
+                                  }
+                                  function hideDynamicOverlays() {
+                                    var selectors = 'ytm-reel-player-overlay-renderer,reel-player-overlay-renderer,.reel-player-overlay-main-content,ytm-mobile-topbar-renderer,ytm-pivot-bar-renderer,ytm-subscribe-button-renderer,.ytp-caption-window-container,.caption-window,.ytp-unmute,.ytm-unmute-button,ytm-shorts-unmute-button-renderer,[class*="unmute" i],[aria-label*="unmute" i],.ytp-chrome-top,.ytp-watermark';
+                                    document.querySelectorAll(selectors).forEach(function(el){
+                                      if (!el.querySelector('video')) {
+                                        el.style.setProperty('display', 'none', 'important');
+                                        el.style.setProperty('visibility', 'hidden', 'important');
+                                        el.style.setProperty('opacity', '0', 'important');
+                                      }
+                                    });
+                                    document.querySelectorAll('button,[role="button"],ytm-logo').forEach(function(btn){
+                                      if (btn.querySelector('video')) return;
+                                      var txt = ((btn.innerText || '') + ' ' + (btn.getAttribute('aria-label') || '')).toLowerCase();
+                                      if (txt.indexOf('unmute') !== -1 || txt === 'subscribe' || txt.indexOf('open app') !== -1 || btn.tagName === 'YTM-LOGO') {
+                                        var host = btn.closest('ytm-reel-player-overlay-renderer,reel-player-overlay-renderer,ytm-mobile-topbar-renderer,ytm-subscribe-button-renderer') || btn;
+                                        if (host && !host.querySelector('video')) {
+                                          host.style.setProperty('display', 'none', 'important');
+                                        }
+                                      }
+                                    });
                                   }
                                   window.chatoSetMuted = function(m) {
                                     window.__chatoMuted = !!m;
-                                    document.querySelectorAll('video').forEach(function(v){v.muted=!!m;});
+                                    applyAudioToPlayer(!!m);
+                                    hideDynamicOverlays();
                                   };
                                   window.chatoSetPaused = function(p) {
                                     window.__chatoPaused = !!p;
@@ -1464,12 +1546,33 @@ private fun YouTubeReelWebView(
                                       } catch (e) {}
                                     }
                                     document.querySelectorAll('video').forEach(function(v){
-                                      if(p) v.pause();
+                                      if (p) v.pause();
                                       else v.play().catch(function(){});
                                     });
                                   };
+                                  window.chatoSyncState = function(preloading, muted, paused) {
+                                    var wasPreloading = window.__chatoPreloading;
+                                    window.__chatoPreloading = !!preloading;
+                                    window.__chatoMuted = !!muted;
+                                    window.__chatoPaused = !!paused;
+                                    if (!preloading && wasPreloading) {
+                                      document.querySelectorAll('video').forEach(function(v){
+                                        if (v.currentTime > 0.25 && v.readyState >= 2) {
+                                          try { v.currentTime = 0; } catch (e) {}
+                                        }
+                                      });
+                                    }
+                                    applyAudioToPlayer(!!muted || !!preloading);
+                                    if (!preloading) {
+                                      window.chatoSetPaused(!!paused);
+                                    }
+                                    hideDynamicOverlays();
+                                    bindVideos();
+                                  };
                                   window.chatoKickPlay = function() {
+                                    window.__chatoPreloading = false;
                                     window.__chatoPaused = false;
+                                    applyAudioToPlayer(window.__chatoMuted);
                                     window.chatoSetPaused(false);
                                     var btn = document.querySelector('.ytp-large-play-button, button[aria-label="Play"]');
                                     if (btn && btn.click) { try { btn.click(); } catch (e) {} }
@@ -1486,49 +1589,84 @@ private fun YouTubeReelWebView(
                                       v.style.left = '0';
                                       v.style.width = '100vw';
                                       v.style.height = '100vh';
-                                      v.style.objectFit = 'cover';
+                                      v.style.objectFit = 'contain';
                                       v.style.zIndex = '2';
                                     }
                                   }
                                   function notifyReadyIfPlaying(v) {
                                     if (!v) return;
                                     ensureVideoVisible(v);
+                                    if (window.__chatoPreloading) {
+                                      if (v.readyState >= 2 && v.videoWidth > 0 && !window.__chatoPrebuffered) {
+                                        window.__chatoPrebuffered = true;
+                                        var mp = document.getElementById('movie_player');
+                                        if (mp && typeof mp.pauseVideo === 'function') { try { mp.pauseVideo(); } catch (e) {} }
+                                        v.pause();
+                                        try { v.currentTime = 0; } catch (e) {}
+                                      }
+                                      return;
+                                    }
                                     if (window.__chatoReported) return;
-                                    if (!v.paused && v.videoWidth > 0 && (v.currentTime > 0.01 || v.readyState >= 3)) {
+                                    if (!v.paused && v.videoWidth > 0 && (v.currentTime > 0.0 || v.readyState >= 2)) {
                                       window.__chatoReported = true;
                                       if (window.ChatoBridge) window.ChatoBridge.onPlaying();
                                     }
                                   }
                                   function bindVideos() {
+                                    hideDynamicOverlays();
                                     var mp = document.getElementById('movie_player');
-                                    if (mp && !window.__chatoPaused) {
+                                    var effectiveMuted = window.__chatoPreloading || window.__chatoMuted;
+                                    var shouldBufferPreload = window.__chatoPreloading && !window.__chatoPrebuffered;
+                                    var shouldPlayNow = (!window.__chatoPreloading && !window.__chatoPaused) || shouldBufferPreload;
+                                    if (mp) {
                                       try {
-                                        if (typeof mp.getPlayerState === 'function' && mp.getPlayerState() !== 1 && typeof mp.playVideo === 'function') {
+                                        if (shouldPlayNow && typeof mp.getPlayerState === 'function' && mp.getPlayerState() !== 1 && typeof mp.playVideo === 'function') {
                                           mp.playVideo();
+                                        }
+                                        if (!effectiveMuted && !window.__chatoPaused && typeof mp.isMuted === 'function' && mp.isMuted()) {
+                                          mp.unMute();
+                                          if (typeof mp.setVolume === 'function') mp.setVolume(100);
+                                        } else if (effectiveMuted && typeof mp.isMuted === 'function' && !mp.isMuted()) {
+                                          mp.mute();
                                         }
                                       } catch (e) {}
                                     }
                                     document.querySelectorAll('video').forEach(function(v){
                                       v.loop = true;
-                                      v.muted = window.__chatoMuted;
+                                      if (v.muted !== effectiveMuted) {
+                                        v.muted = effectiveMuted;
+                                      }
+                                      if (!effectiveMuted && v.volume < 0.9) v.volume = 1.0;
                                       if (!v.dataset.chatoBound) {
                                         v.dataset.chatoBound = '1';
                                         v.addEventListener('playing', function(){ notifyReadyIfPlaying(v); });
                                         v.addEventListener('timeupdate', function(){ notifyReadyIfPlaying(v); });
                                         v.addEventListener('canplay', function(){ notifyReadyIfPlaying(v); });
+                                        v.addEventListener('volumechange', function(){
+                                          var m = window.__chatoPreloading || window.__chatoMuted;
+                                          if (v.muted !== m) {
+                                            v.muted = m;
+                                            if (!m) applyAudioToPlayer(false);
+                                          }
+                                        });
                                       }
-                                      if (!window.__chatoPaused && v.paused && v.dataset.chatoPlayPending !== '1') {
+                                      if (shouldPlayNow && v.paused && v.dataset.chatoPlayPending !== '1') {
                                         v.dataset.chatoPlayPending = '1';
                                         var p = v.play();
                                         if (p && p.then) {
                                           p.then(function(){
                                             v.dataset.chatoPlayPending = '0';
+                                            if (!window.__chatoPreloading && !window.__chatoMuted) {
+                                              applyAudioToPlayer(false);
+                                            }
                                             notifyReadyIfPlaying(v);
                                           }).catch(function(){
                                             v.muted = true;
                                             v.play().then(function(){
                                               v.dataset.chatoPlayPending = '0';
-                                              setTimeout(function(){ v.muted = window.__chatoMuted; }, 160);
+                                              if (!window.__chatoPreloading && !window.__chatoMuted) {
+                                                setTimeout(function(){ applyAudioToPlayer(false); }, 100);
+                                              }
                                               notifyReadyIfPlaying(v);
                                             }).catch(function(){
                                               v.dataset.chatoPlayPending = '0';
@@ -1541,13 +1679,25 @@ private fun YouTubeReelWebView(
                                       notifyReadyIfPlaying(v);
                                     });
                                   }
+                                  if (!window.__chatoObs && document.body && window.MutationObserver) {
+                                    window.__chatoObs = new MutationObserver(function(){
+                                      if (!window.__chatoObsScheduled) {
+                                        window.__chatoObsScheduled = true;
+                                        setTimeout(function(){
+                                          window.__chatoObsScheduled = false;
+                                          hideDynamicOverlays();
+                                        }, 80);
+                                      }
+                                    });
+                                    window.__chatoObs.observe(document.body, { childList: true, subtree: true });
+                                  }
                                   bindVideos();
                                   var attempts = 0;
                                   var timer = setInterval(function(){
                                     attempts++;
                                     bindVideos();
-                                    if (window.__chatoReported || attempts > 120) clearInterval(timer);
-                                  }, 250);
+                                    if ((window.__chatoReported && !window.__chatoPreloading) || attempts > 200) clearInterval(timer);
+                                  }, 120);
                                 })();
                             """.trimIndent()
                             view?.evaluateJavascript(cleanCssAndPlayJs, null)
