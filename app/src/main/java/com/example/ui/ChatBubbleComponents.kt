@@ -68,7 +68,6 @@ import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.example.data.ChatMessage
 import com.example.media.ChatgramMediaHelper
-import com.example.media.YouTubeReelsRepository
 import java.text.SimpleDateFormat
 import java.util.Locale
 
@@ -103,8 +102,7 @@ fun MessageBubbleItem(
     onSendScheduledNow: () -> Unit,
     onToggleVoicePlay: () -> Unit,
     onOpenVideo: (ChatMessage) -> Unit,
-    onOpenFile: () -> Unit,
-    onOpenYouTubeReel: (String, String) -> Unit = { _, _ -> }
+    onOpenFile: () -> Unit
 ) {
     val haptic = LocalHapticFeedback.current
 
@@ -665,75 +663,6 @@ fun MessageBubbleItem(
                     }
 
                     else -> {
-                        val ytVideoId = remember(message.text) {
-                            YouTubeReelsRepository.extractYouTubeVideoId(message.text)
-                        }
-                        if (ytVideoId != null) {
-                            val titleLine = remember(message.text) {
-                                message.text.lines()
-                                    .firstOrNull { !it.contains("youtube.com", true) && !it.contains("youtu.be", true) }
-                                    ?.removePrefix("🎬 ")
-                                    ?.trim()
-                                    ?.ifBlank { "Watch Reel" } ?: "Watch Reel"
-                            }
-                            Surface(
-                                onClick = { onOpenYouTubeReel(ytVideoId, titleLine) },
-                                shape = RoundedCornerShape(14.dp),
-                                color = if (isMine) MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.14f)
-                                else MaterialTheme.colorScheme.surfaceVariant,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(bottom = 6.dp)
-                            ) {
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(152.dp)
-                                ) {
-                                    AsyncImage(
-                                        model = "https://i.ytimg.com/vi/$ytVideoId/hqdefault.jpg",
-                                        contentDescription = titleLine,
-                                        contentScale = ContentScale.Crop,
-                                        modifier = Modifier.fillMaxSize()
-                                    )
-                                    Box(
-                                        modifier = Modifier
-                                            .fillMaxSize()
-                                            .background(Color.Black.copy(alpha = 0.28f))
-                                    )
-                                    Surface(
-                                        shape = CircleShape,
-                                        color = Color(0xFFFF3B6B).copy(alpha = 0.92f),
-                                        modifier = Modifier
-                                            .align(Alignment.Center)
-                                            .size(48.dp)
-                                    ) {
-                                        Box(contentAlignment = Alignment.Center) {
-                                            Icon(
-                                                imageVector = Icons.Filled.PlayArrow,
-                                                contentDescription = "Play Reel",
-                                                tint = Color.White,
-                                                modifier = Modifier.size(28.dp)
-                                            )
-                                        }
-                                    }
-                                    Surface(
-                                        shape = RoundedCornerShape(8.dp),
-                                        color = Color.Black.copy(alpha = 0.72f),
-                                        modifier = Modifier
-                                            .align(Alignment.BottomStart)
-                                            .padding(8.dp)
-                                    ) {
-                                        Text(
-                                            text = "YouTube Reel · Tap to play",
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = Color.White,
-                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp)
-                                        )
-                                    }
-                                }
-                            }
-                        }
                         Text(
                             text = message.text,
                             style = MaterialTheme.typography.bodyLarge,

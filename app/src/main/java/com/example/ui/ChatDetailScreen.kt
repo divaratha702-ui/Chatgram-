@@ -200,7 +200,6 @@ fun ChatDetailScreen(
     var fullscreenViewOnceMessage by remember { mutableStateOf<ChatMessage?>(null) }
     var fullscreenVideoPayload by remember { mutableStateOf<Triple<File, String, String>?>(null) }
     var activeFilePreviewPayload by remember { mutableStateOf<Triple<File, String, String>?>(null) }
-    var activeYouTubeReelPayload by remember { mutableStateOf<Pair<String, String>?>(null) }
     var pendingCameraAction by remember { mutableStateOf<String?>(null) }
     var pendingCameraCaptureUri by remember { mutableStateOf<Uri?>(null) }
     var showContactDpDialog by remember { mutableStateOf(false) }
@@ -1071,9 +1070,6 @@ fun ChatDetailScreen(
                                                             }
                                                         }
                                                     }
-                                                },
-                                                onOpenYouTubeReel = { vid, label ->
-                                                    activeYouTubeReelPayload = vid to label
                                                 }
                                             )
                                         }
@@ -1892,14 +1888,6 @@ fun ChatDetailScreen(
                     Text("Close")
                 }
             }
-        )
-    }
-
-    activeYouTubeReelPayload?.let { (videoId, reelTitle) ->
-        YouTubeReelPlayerDialog(
-            videoId = videoId,
-            title = reelTitle,
-            onDismiss = { activeYouTubeReelPayload = null }
         )
     }
 }
