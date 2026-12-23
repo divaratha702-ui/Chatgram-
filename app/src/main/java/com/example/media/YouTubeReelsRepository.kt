@@ -281,7 +281,6 @@ object YouTubeReelsRepository {
             .addQueryParameter("type", "video")
             .addQueryParameter("q", effectiveQuery)
             .addQueryParameter("videoDuration", "short")
-            .addQueryParameter("videoEmbeddable", "true")
             .addQueryParameter("safeSearch", "moderate")
             .addQueryParameter("regionCode", "IN")
             .addQueryParameter("order", order)
@@ -338,11 +337,11 @@ object YouTubeReelsRepository {
         }
 
         val videosUrl = "https://www.googleapis.com/youtube/v3/videos".toHttpUrl().newBuilder()
-            .addQueryParameter("part", "snippet,contentDetails,statistics,status")
+            .addQueryParameter("part", "snippet,contentDetails,statistics")
             .addQueryParameter("id", orderedIds.joinToString(","))
             .addQueryParameter(
                 "fields",
-                "items(id,snippet(title,channelTitle,thumbnails/standard/url,thumbnails/high/url,thumbnails/medium/url),contentDetails(duration,definition),statistics(viewCount,likeCount),status/embeddable)"
+                "items(id,snippet(title,channelTitle,thumbnails/standard/url,thumbnails/high/url,thumbnails/medium/url),contentDetails(duration,definition),statistics(viewCount,likeCount))"
             )
             .addQueryParameter("key", apiKey)
             .build()
@@ -367,10 +366,6 @@ object YouTubeReelsRepository {
             val obj = detailItems.optJSONObject(i) ?: continue
             val videoId = obj.optString("id").trim()
             if (videoId.isBlank()) continue
-            val status = obj.optJSONObject("status")
-            if (status != null && !status.optBoolean("embeddable", true)) {
-                continue
-            }
             val snippet = obj.optJSONObject("snippet")
             val stats = obj.optJSONObject("statistics")
             val content = obj.optJSONObject("contentDetails")
