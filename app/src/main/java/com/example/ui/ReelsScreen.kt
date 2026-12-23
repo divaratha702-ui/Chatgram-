@@ -1172,7 +1172,7 @@ private fun PersistentYouTubeReelPlayer(
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
     val safeId = remember(videoId) { videoId.replace(Regex("[^A-Za-z0-9_-]"), "") }
-    val qualityPref = if (dataSaverEnabled) "medium" else "hd1080"
+    val qualityPref = if (dataSaverEnabled) "large" else "hd1080"
     val embedOrigin = "https://chato-app.web.app"
 
     var webViewRef by remember { mutableStateOf<WebView?>(null) }
@@ -1298,6 +1298,9 @@ private fun PersistentYouTubeReelPlayer(
         factory = {
             WebView(context).apply {
                 setBackgroundColor(android.graphics.Color.BLACK)
+                setLayerType(android.view.View.LAYER_TYPE_HARDWARE, null)
+                isFocusable = false
+                isFocusableInTouchMode = false
                 settings.apply {
                     javaScriptEnabled = true
                     domStorageEnabled = true
@@ -1328,37 +1331,62 @@ private fun PersistentYouTubeReelPlayer(
                     override fun onPageFinished(view: WebView?, url: String?) {
                         super.onPageFinished(view, url)
                         if (url?.contains("m.youtube.com/shorts") == true) {
+                            val targetForPage = currentTargetId
                             val cleanCssAndPlayJs = """
                                 (function(){
+                                  window.__chatoTargetId = '$targetForPage';
+                                  window.__chatoReportedId = '';
+                                  window.__chatoMuted = ${if (latestMutedState.value) "true" else "false"};
+                                  window.__chatoPaused = ${if (latestPausedState.value) "true" else "false"};
                                   if (!document.getElementById('chato-shorts-css')) {
                                     var st = document.createElement('style');
                                     st.id = 'chato-shorts-css';
-                                    st.innerHTML = 'ytm-mobile-topbar-renderer,ytm-pivot-bar-renderer,#header-bar,.mobile-topbar-header,ytm-upsell-dialog-renderer,ytm-bottom-sheet-renderer,.open-app-button,ytm-reel-action-bar-view-model,.reel-player-header,ytm-reel-player-overlay-renderer .reel-player-header,ytm-reel-metapanel-view-model,reel-action-bar-view-model{display:none!important;visibility:hidden!important;} html,body{background:#000!important;overflow:hidden!important;} video{width:100vw!important;height:100vh!important;object-fit:cover!important;}';
+                                    st.innerHTML = 'ytm-mobile-topbar-renderer,ytm-pivot-bar-renderer,#header-bar,.mobile-topbar-header,ytm-upsell-dialog-renderer,ytm-bottom-sheet-renderer,.open-app-button,ytm-reel-action-bar-view-model,.reel-player-header,ytm-reel-player-overlay-renderer .reel-player-header,ytm-reel-metapanel-view-model,reel-action-bar-view-model{display:none!important;visibility:hidden!important;} html,body{background:#000!important;overflow:hidden!important;} video{width:100vw!important;height:100vh!important;object-fit:cover!important;visibility:visible!important;opacity:1!important;}';
                                     document.head.appendChild(st);
                                   }
                                   window.chatoSetMuted = function(m) {
+                                    window.__chatoMuted = !!m;
                                     document.querySelectorAll('video').forEach(function(v){v.muted=!!m;});
                                   };
                                   window.chatoSetPaused = function(p) {
+                                    window.__chatoPaused = !!p;
                                     document.querySelectorAll('video').forEach(function(v){if(p)v.pause();else v.play().catch(function(){});});
                                   };
+                                  function notifyReadyIfPlaying(v) {
+                                    if (!v || window.__chatoReportedId === window.__chatoTargetId) return;
+                                    if (!v.paused && v.videoWidth > 0 && (v.readyState >= 2 || v.currentTime > 0.02)) {
+                                      window.__chatoReportedId = window.__chatoTargetId;
+                                      if (window.ChatoBridge) {
+                                        window.ChatoBridge.onPlaying(window.__chatoTargetId);
+                                      }
+                                    }
+                                  }
+                                  function bindVideos() {
+                                    var vids = document.querySelectorAll('video');
+                                    vids.forEach(function(v){
+                                      v.loop = true;
+                                      v.muted = window.__chatoMuted;
+                                      if (!v.dataset.chatoBound) {
+                                        v.dataset.chatoBound = '1';
+                                        v.addEventListener('playing', function(){ notifyReadyIfPlaying(v); });
+                                        v.addEventListener('timeupdate', function(){ notifyReadyIfPlaying(v); });
+                                        v.addEventListener('loadeddata', function(){ notifyReadyIfPlaying(v); });
+                                      }
+                                      if (!window.__chatoPaused && v.paused) {
+                                        v.play().catch(function(){});
+                                      }
+                                      notifyReadyIfPlaying(v);
+                                    });
+                                  }
+                                  bindVideos();
                                   var attempts = 0;
                                   var timer = setInterval(function(){
                                     attempts++;
-                                    var v = document.querySelector('video');
-                                    if (v) {
-                                      v.loop = true;
-                                      v.muted = ${if (latestMutedState.value) "true" else "false"};
-                                      if (!${if (latestPausedState.value) "true" else "false"}) {
-                                        v.play().catch(function(){});
-                                      }
-                                      if (window.ChatoBridge && !v.paused && v.readyState >= 2) {
-                                        window.ChatoBridge.onPlaying('$currentTargetId');
-                                        clearInterval(timer);
-                                      }
+                                    bindVideos();
+                                    if (window.__chatoReportedId === window.__chatoTargetId || attempts > 120) {
+                                      clearInterval(timer);
                                     }
-                                    if (attempts > 30) clearInterval(timer);
-                                  }, 220);
+                                  }, 250);
                                 })();
                             """.trimIndent()
                             view?.evaluateJavascript(cleanCssAndPlayJs, null)
@@ -1451,7 +1479,7 @@ private fun buildYouTubeEmbedHtml(
             if (chatoQualityPref === 'hd1080') {
               target.setPlaybackQualityRange('hd720', 'hd1080');
             } else {
-              target.setPlaybackQualityRange('small', 'medium');
+              target.setPlaybackQualityRange('medium', 'large');
             }
           }
         }

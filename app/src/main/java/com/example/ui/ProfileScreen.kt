@@ -393,7 +393,7 @@ fun ProfileScreen(
                                         fontWeight = FontWeight.SemiBold
                                     )
                                     Text(
-                                        text = if (reelsDataSaverEnabled) "ON · 360p & no preload (saves net)"
+                                        text = if (reelsDataSaverEnabled) "ON · 480p & no preload (saves net)"
                                         else "OFF · HD 720p/1080p Reels",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant

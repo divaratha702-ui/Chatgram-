@@ -83,52 +83,52 @@ object YouTubeReelsRepository {
 
     private val categoryVariants: Map<ReelCategory, List<QueryVariant>> = mapOf(
         ReelCategory.TRENDING to listOf(
-            QueryVariant("#shorts trending india viral", "date", 14),
-            QueryVariant("#shorts trending reels india", "relevance", 30),
-            QueryVariant("#shorts viral videos india", "viewCount", 45),
-            QueryVariant("#shorts popular entertainment", "date", 21),
-            QueryVariant("#shorts trending today", "relevance", null)
+            QueryVariant("#shorts trending india viral", "relevance", 30),
+            QueryVariant("#shorts trending reels india", "viewCount", 45),
+            QueryVariant("#shorts viral videos india", "relevance", 60),
+            QueryVariant("#shorts entertainment india", "viewCount", 30),
+            QueryVariant("#shorts trending india", "relevance", null)
         ),
         ReelCategory.TAMIL to listOf(
-            QueryVariant("#shorts tamil trending", "date", 14),
-            QueryVariant("#shorts tamil reels new", "relevance", 30),
-            QueryVariant("#shorts tamil comedy status", "viewCount", 45),
-            QueryVariant("#shorts kollywood viral", "date", 21),
-            QueryVariant("#shorts tamil entertainment", "relevance", null)
+            QueryVariant("#shorts tamil trending", "relevance", 30),
+            QueryVariant("#shorts tamil reels", "viewCount", 45),
+            QueryVariant("#shorts tamil comedy viral", "relevance", 60),
+            QueryVariant("#shorts kollywood reels", "viewCount", 45),
+            QueryVariant("#shorts tamil", "relevance", null)
         ),
         ReelCategory.COMEDY to listOf(
-            QueryVariant("#shorts comedy funny reels", "date", 14),
-            QueryVariant("#shorts tamil comedy", "relevance", 30),
-            QueryVariant("#shorts funny memes viral", "viewCount", 45),
-            QueryVariant("#shorts standup comedy clips", "date", 30),
-            QueryVariant("#shorts comedy skits", "relevance", null)
+            QueryVariant("#shorts comedy funny", "relevance", 30),
+            QueryVariant("#shorts tamil comedy", "viewCount", 60),
+            QueryVariant("#shorts funny memes viral", "relevance", 45),
+            QueryVariant("#shorts standup comedy", "viewCount", 90),
+            QueryVariant("#shorts comedy", "relevance", null)
         ),
         ReelCategory.MUSIC to listOf(
-            QueryVariant("#shorts tamil songs status", "date", 21),
-            QueryVariant("#shorts trending music reels", "relevance", 30),
-            QueryVariant("#shorts bgm aesthetic", "viewCount", 45),
-            QueryVariant("#shorts new song reels", "date", 14),
-            QueryVariant("#shorts lofi music", "relevance", null)
+            QueryVariant("#shorts tamil songs status", "relevance", 45),
+            QueryVariant("#shorts trending music", "viewCount", 45),
+            QueryVariant("#shorts bgm aesthetic", "relevance", 60),
+            QueryVariant("#shorts anirudh ar rahman", "viewCount", 90),
+            QueryVariant("#shorts music", "relevance", null)
         ),
         ReelCategory.GAMING to listOf(
-            QueryVariant("#shorts gaming viral clips", "date", 14),
-            QueryVariant("#shorts bgmi freefire", "relevance", 30),
-            QueryVariant("#shorts gta5 gaming", "viewCount", 45),
-            QueryVariant("#shorts pro gamer moments", "date", 21),
+            QueryVariant("#shorts gaming viral", "relevance", 30),
+            QueryVariant("#shorts bgmi freefire", "viewCount", 60),
+            QueryVariant("#shorts gta5 gaming", "relevance", 60),
+            QueryVariant("#shorts gaming clips", "viewCount", 45),
             QueryVariant("#shorts gaming", "relevance", null)
         ),
         ReelCategory.TECH to listOf(
-            QueryVariant("#shorts tech gadgets tips", "date", 14),
-            QueryVariant("#shorts smartphone tricks", "relevance", 30),
-            QueryVariant("#shorts ai tools tech", "viewCount", 45),
-            QueryVariant("#shorts tech tamil unboxing", "date", 30),
+            QueryVariant("#shorts tech gadgets tips", "relevance", 45),
+            QueryVariant("#shorts smartphone tricks", "viewCount", 60),
+            QueryVariant("#shorts ai tools tech", "relevance", 45),
+            QueryVariant("#shorts tech tamil", "viewCount", 90),
             QueryVariant("#shorts tech", "relevance", null)
         ),
         ReelCategory.CRICKET to listOf(
-            QueryVariant("#shorts cricket viral moments", "date", 14),
-            QueryVariant("#shorts ipl cricket highlights", "relevance", 45),
-            QueryVariant("#shorts dhoni kohli rohit", "viewCount", 60),
-            QueryVariant("#shorts cricket sixes", "date", 21),
+            QueryVariant("#shorts cricket viral", "relevance", 30),
+            QueryVariant("#shorts ipl cricket", "viewCount", 90),
+            QueryVariant("#shorts dhoni kohli rohit", "relevance", 60),
+            QueryVariant("#shorts cricket highlights", "viewCount", 60),
             QueryVariant("#shorts cricket", "relevance", null)
         )
     )
@@ -342,7 +342,7 @@ object YouTubeReelsRepository {
             .addQueryParameter("id", orderedIds.joinToString(","))
             .addQueryParameter(
                 "fields",
-                "items(id,snippet(title,channelTitle,thumbnails/standard/url,thumbnails/high/url,thumbnails/medium/url),contentDetails/duration,statistics(viewCount,likeCount),status/embeddable)"
+                "items(id,snippet(title,channelTitle,thumbnails/standard/url,thumbnails/high/url,thumbnails/medium/url),contentDetails(duration,definition),statistics(viewCount,likeCount),status/embeddable)"
             )
             .addQueryParameter("key", apiKey)
             .build()
@@ -359,8 +359,9 @@ object YouTubeReelsRepository {
 
         val detailsJson = JSONObject(detailsBody)
         val detailItems = detailsJson.optJSONArray("items") ?: JSONArray()
-        val enriched = mutableListOf<YouTubeReelItem>()
-        val shortFirst = mutableListOf<YouTubeReelItem>()
+        val hdPopular = mutableListOf<YouTubeReelItem>()
+        val hdStandard = mutableListOf<YouTubeReelItem>()
+        val otherShort = mutableListOf<YouTubeReelItem>()
 
         for (i in 0 until detailItems.length()) {
             val obj = detailItems.optJSONObject(i) ?: continue
@@ -375,6 +376,7 @@ object YouTubeReelsRepository {
             val content = obj.optJSONObject("contentDetails")
 
             val durationSec = parseIsoDurationSeconds(content?.optString("duration").orEmpty())
+            val isHd = content?.optString("definition").equals("hd", ignoreCase = true)
             val base = fallbackMap[videoId]
             val title = decodeHtmlEntities(snippet?.optString("title").orEmpty())
                 .ifBlank { base?.title ?: "YouTube Short" }
@@ -394,13 +396,19 @@ object YouTubeReelsRepository {
                 durationSeconds = durationSec
             )
             if (durationSec in 1..95) {
-                shortFirst.add(item)
-            } else {
-                enriched.add(item)
+                if (isHd && views >= 5_000L) {
+                    hdPopular.add(item)
+                } else if (isHd) {
+                    hdStandard.add(item)
+                } else {
+                    otherShort.add(item)
+                }
+            } else if (isHd) {
+                otherShort.add(item)
             }
         }
 
-        val finalList = (shortFirst + enriched).ifEmpty {
+        val finalList = (hdPopular + hdStandard + otherShort).ifEmpty {
             orderedIds.mapNotNull { fallbackMap[it] }
         }
         return Result.success(YouTubeReelsPage(finalList, nextToken, effectiveQuery))
@@ -564,17 +572,16 @@ object YouTubeReelsRepository {
     private fun extractBestThumbnail(thumbs: JSONObject?, videoId: String, dataSaver: Boolean): String {
         if (thumbs != null) {
             val keys = if (dataSaver) {
-                listOf("medium", "default", "high")
+                listOf("high", "medium", "default")
             } else {
-                listOf("high", "standard", "medium", "default")
+                listOf("standard", "high", "medium", "default")
             }
             for (k in keys) {
                 val url = thumbs.optJSONObject(k)?.optString("url").orEmpty()
                 if (url.isNotBlank()) return url
             }
         }
-        val fallbackName = if (dataSaver) "mqdefault.jpg" else "hqdefault.jpg"
-        return "https://i.ytimg.com/vi/$videoId/$fallbackName"
+        return "https://i.ytimg.com/vi/$videoId/hqdefault.jpg"
     }
 
     private fun isoDaysAgo(days: Int): String {
