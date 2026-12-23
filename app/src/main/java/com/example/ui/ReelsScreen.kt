@@ -297,15 +297,13 @@ fun ReelsScreen(
                     var timedOutVideoIds by remember { mutableStateOf<Set<String>>(emptySet()) }
                     var reloadNonceByVideo by remember { mutableStateOf<Map<String, Int>>(emptyMap()) }
 
-                    val allowPreload = !dataSaverEnabled && activeVideoId != null &&
-                        (activeVideoId in readyVideoIds || activeVideoId in loadedVideoIds || activeVideoId in prebufferedVideoIds)
-                    val preloadIds = if (allowPreload) {
-                        listOfNotNull(
-                            reels.getOrNull(activeIndex + 1)?.videoId,
-                            reels.getOrNull(activeIndex + 2)?.videoId
-                        ).filter { it != activeVideoId }.distinct()
+                    // Only preload 1 upcoming Reel AFTER the active Reel has actually started playing
+                    // so hardware video decoders are never starved on launch.
+                    val allowPreload = !dataSaverEnabled && activeVideoId != null && activeVideoId in readyVideoIds
+                    val preloadVideoId = if (allowPreload) {
+                        reels.getOrNull(activeIndex + 1)?.videoId?.takeIf { it != activeVideoId }
                     } else {
-                        emptyList()
+                        null
                     }
 
                     val isVideoReady = activeVideoId != null && (activeVideoId in readyVideoIds || activeVideoId in prebufferedVideoIds)
@@ -336,7 +334,7 @@ fun ReelsScreen(
                     LaunchedEffect(activeVideoId, pageLoaded, isVideoReady, loadError) {
                         val id = activeVideoId ?: return@LaunchedEffect
                         if (pageLoaded && !isVideoReady && loadError == null) {
-                            delay(650L)
+                            delay(2_400L)
                             forceRevealVideoIds = forceRevealVideoIds + id
                         }
                     }
@@ -358,47 +356,84 @@ fun ReelsScreen(
                         }
                     }
 
-                    // Opaque separator sits between preload WebViews (zIndex 0f) and active WebView (zIndex 1f).
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .zIndex(0.5f)
-                            .background(Color(0xFF06080E))
-                    )
+                    // Fixed 2-slot (even/odd) WebView pool hosted OUTSIDE VerticalPager:
+                    // Neither AndroidView ever changes ViewGroup index on swipe, preventing GPU Surface blackouts
+                    // while promoting the preloaded Reel in-place instantaneously.
+                    val isEvenActive = activeIndex % 2 == 0
+                    val evenSlotVideoId = if (isEvenActive) activeVideoId else preloadVideoId
+                    val oddSlotVideoId = if (!isEvenActive) activeVideoId else preloadVideoId
 
-                    // Multi-slot WebView pool hosted OUTSIDE VerticalPager in a single keyed loop so Compose
-                    // promotes preloaded WebViews to active instantaneously without reloading on swipe.
-                    val slotVideos = remember(preloadIds, activeVideoId) {
-                        buildList {
-                            preloadIds.forEach { add(it to true) }
-                            if (activeVideoId != null) add(activeVideoId to false)
-                        }
+                    if (preloadVideoId != null) {
+                        // Opaque separator sits between preload WebView (zIndex 0f) and active WebView (zIndex 1f).
+                        Box(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .zIndex(0.5f)
+                                .background(Color(0xFF06080E))
+                        )
                     }
-                    for ((slotVideoId, isPreloadSlot) in slotVideos) {
-                        val slotNonce = reloadNonceByVideo[slotVideoId] ?: 0
-                        key(slotVideoId, slotNonce) {
+
+                    if (evenSlotVideoId != null) {
+                        val isPreloadSlot = !isEvenActive
+                        val slotNonce = reloadNonceByVideo[evenSlotVideoId] ?: 0
+                        key(evenSlotVideoId, slotNonce) {
                             YouTubeReelWebView(
-                                videoId = slotVideoId,
+                                videoId = evenSlotVideoId,
                                 isMuted = if (isPreloadSlot) true else isMuted,
                                 isPaused = if (isPreloadSlot) true else (isPaused || sharingReel != null),
                                 isPreloading = isPreloadSlot,
                                 playKick = if (isPreloadSlot) 0 else manualPlayKick,
-                                onPageLoaded = { loadedVideoIds = loadedVideoIds + slotVideoId },
+                                onPageLoaded = { loadedVideoIds = loadedVideoIds + evenSlotVideoId },
                                 onVideoPrebuffered = {
-                                    errorByVideoId = errorByVideoId - slotVideoId
-                                    timedOutVideoIds = timedOutVideoIds - slotVideoId
-                                    loadedVideoIds = loadedVideoIds + slotVideoId
-                                    prebufferedVideoIds = prebufferedVideoIds + slotVideoId
+                                    errorByVideoId = errorByVideoId - evenSlotVideoId
+                                    timedOutVideoIds = timedOutVideoIds - evenSlotVideoId
+                                    loadedVideoIds = loadedVideoIds + evenSlotVideoId
+                                    prebufferedVideoIds = prebufferedVideoIds + evenSlotVideoId
                                 },
                                 onVideoPlaying = {
-                                    errorByVideoId = errorByVideoId - slotVideoId
-                                    timedOutVideoIds = timedOutVideoIds - slotVideoId
-                                    loadedVideoIds = loadedVideoIds + slotVideoId
-                                    readyVideoIds = readyVideoIds + slotVideoId
+                                    errorByVideoId = errorByVideoId - evenSlotVideoId
+                                    timedOutVideoIds = timedOutVideoIds - evenSlotVideoId
+                                    loadedVideoIds = loadedVideoIds + evenSlotVideoId
+                                    readyVideoIds = readyVideoIds + evenSlotVideoId
                                 },
                                 onLoadError = { message ->
-                                    if (slotVideoId !in readyVideoIds && slotVideoId !in prebufferedVideoIds) {
-                                        errorByVideoId = errorByVideoId + (slotVideoId to message)
+                                    if (evenSlotVideoId !in readyVideoIds && evenSlotVideoId !in prebufferedVideoIds) {
+                                        errorByVideoId = errorByVideoId + (evenSlotVideoId to message)
+                                    }
+                                },
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .zIndex(if (isPreloadSlot) 0f else 1f)
+                            )
+                        }
+                    }
+
+                    if (oddSlotVideoId != null) {
+                        val isPreloadSlot = isEvenActive
+                        val slotNonce = reloadNonceByVideo[oddSlotVideoId] ?: 0
+                        key(oddSlotVideoId, slotNonce) {
+                            YouTubeReelWebView(
+                                videoId = oddSlotVideoId,
+                                isMuted = if (isPreloadSlot) true else isMuted,
+                                isPaused = if (isPreloadSlot) true else (isPaused || sharingReel != null),
+                                isPreloading = isPreloadSlot,
+                                playKick = if (isPreloadSlot) 0 else manualPlayKick,
+                                onPageLoaded = { loadedVideoIds = loadedVideoIds + oddSlotVideoId },
+                                onVideoPrebuffered = {
+                                    errorByVideoId = errorByVideoId - oddSlotVideoId
+                                    timedOutVideoIds = timedOutVideoIds - oddSlotVideoId
+                                    loadedVideoIds = loadedVideoIds + oddSlotVideoId
+                                    prebufferedVideoIds = prebufferedVideoIds + oddSlotVideoId
+                                },
+                                onVideoPlaying = {
+                                    errorByVideoId = errorByVideoId - oddSlotVideoId
+                                    timedOutVideoIds = timedOutVideoIds - oddSlotVideoId
+                                    loadedVideoIds = loadedVideoIds + oddSlotVideoId
+                                    readyVideoIds = readyVideoIds + oddSlotVideoId
+                                },
+                                onLoadError = { message ->
+                                    if (oddSlotVideoId !in readyVideoIds && oddSlotVideoId !in prebufferedVideoIds) {
+                                        errorByVideoId = errorByVideoId + (oddSlotVideoId to message)
                                     }
                                 },
                                 modifier = Modifier
@@ -1489,16 +1524,6 @@ private fun YouTubeReelWebView(
                         }
                     }
 
-                    override fun onPageCommitVisible(view: WebView?, url: String?) {
-                        super.onPageCommitVisible(view, url)
-                        if (url?.contains("youtube") == true) {
-                            view?.evaluateJavascript(
-                                "(function(){try{if(!document.getElementById('chato-shorts-css')){var st=document.createElement('style');st.id='chato-shorts-css';st.innerHTML='html,body,#player-container-id,#movie_player,.html5-video-player,.html5-video-container{background:transparent!important;}ytm-mobile-topbar-renderer,ytm-pivot-bar-renderer,#header-bar,.mobile-topbar-header,ytm-upsell-dialog-renderer,ytm-bottom-sheet-renderer,.open-app-button,ytm-reel-player-overlay-renderer,reel-player-overlay-renderer,.reel-player-overlay-main-content,.reel-player-overlay-actions,ytm-reel-action-bar-view-model,reel-action-bar-view-model,ytm-reel-player-header-renderer,reel-player-header-renderer,.reel-player-header,.reel-player-footer,ytm-reel-metapanel-view-model,ytm-reel-channel-bar-view-model,ytm-subscribe-button-renderer,like-button-view-model,ytm-shorts-player-controls,shorts-player-controls,ytm-shorts-header-renderer,.YtmReelPlayerHeaderRenderer,.ytp-caption-window-container,.caption-window,.ytp-unmute,.ytm-unmute-button,ytm-shorts-unmute-button-renderer,[class*=\"unmute\" i],[aria-label*=\"unmute\" i],.ytp-chrome-top,.ytp-chrome-bottom,.ytp-watermark,.ytp-cued-thumbnail-overlay,.ytp-spinner{display:none!important;visibility:hidden!important;opacity:0!important;pointer-events:none!important;}';(document.head||document.documentElement).appendChild(st);}}catch(e){}})();",
-                                null
-                            )
-                        }
-                    }
-
                     override fun onPageFinished(view: WebView?, url: String?) {
                         super.onPageFinished(view, url)
                         if (url?.contains("youtube") == true) {
@@ -1516,61 +1541,50 @@ private fun YouTubeReelWebView(
                                         if (!document.getElementById('chato-shorts-css')) {
                                           var st = document.createElement('style');
                                           st.id = 'chato-shorts-css';
-                                          st.innerHTML = 'html,body,#player-container-id,#movie_player,.html5-video-player,.html5-video-container{background:transparent!important;}ytm-mobile-topbar-renderer,ytm-pivot-bar-renderer,#header-bar,.mobile-topbar-header,ytm-upsell-dialog-renderer,ytm-bottom-sheet-renderer,.open-app-button,ytm-reel-player-overlay-renderer,reel-player-overlay-renderer,.reel-player-overlay-main-content,.reel-player-overlay-actions,ytm-reel-action-bar-view-model,reel-action-bar-view-model,ytm-reel-player-header-renderer,reel-player-header-renderer,.reel-player-header,.reel-player-footer,ytm-reel-metapanel-view-model,ytm-reel-channel-bar-view-model,ytm-subscribe-button-renderer,like-button-view-model,ytm-shorts-player-controls,shorts-player-controls,ytm-shorts-header-renderer,.YtmReelPlayerHeaderRenderer,.ytp-caption-window-container,.caption-window,.ytp-unmute,.ytm-unmute-button,ytm-shorts-unmute-button-renderer,[class*="unmute" i],[aria-label*="unmute" i],.ytp-chrome-top,.ytp-chrome-bottom,.ytp-watermark,.ytp-cued-thumbnail-overlay,.ytp-spinner{display:none!important;visibility:hidden!important;opacity:0!important;pointer-events:none!important;}';
+                                          st.innerHTML = 'html,body,#player-container-id,#movie_player,.html5-video-player,.html5-video-container{background:transparent!important;}ytm-mobile-topbar-renderer,ytm-pivot-bar-renderer,#header-bar,.mobile-topbar-header,ytm-upsell-dialog-renderer,ytm-bottom-sheet-renderer,.open-app-button,.ytp-caption-window-container,.caption-window,.ytp-unmute,.ytm-unmute-button,ytm-shorts-unmute-button-renderer,.ytp-chrome-top,.ytp-chrome-bottom,.ytp-watermark,.ytp-cued-thumbnail-overlay,.ytp-spinner{display:none!important;visibility:hidden!important;opacity:0!important;pointer-events:none!important;}';
                                           (document.head || document.documentElement).appendChild(st);
                                         }
                                       } catch (e) {}
                                     }
                                     ensureStyleTag();
 
-                                    // Walk up from the active <video> and hide EVERY non-video sibling at every level
-                                    // so zero YouTube buttons (top mute icon, YouTube logo, captions, likes, subscribe) ever show.
-                                    function isolateVideoOnly() {
+                                    // Safely hide only non-video overlay elements (never hide any element containing <video>).
+                                    function hideYouTubeChromeSafely() {
                                       try {
                                         ensureStyleTag();
-                                        var videos = document.querySelectorAll('video');
-                                        if (!videos.length) return;
-                                        var activeVideo = null;
-                                        for (var i = 0; i < videos.length; i++) {
-                                          if (videos[i].videoWidth > 0 && !videos[i].paused) {
-                                            activeVideo = videos[i];
-                                            break;
+                                        document.querySelectorAll('video').forEach(function(v){
+                                          v.style.setProperty('opacity', '1', 'important');
+                                          v.style.setProperty('visibility', 'visible', 'important');
+                                          var p = v.parentElement;
+                                          while (p && p !== document.documentElement) {
+                                            p.style.setProperty('opacity', '1', 'important');
+                                            p.style.setProperty('visibility', 'visible', 'important');
+                                            p = p.parentElement;
+                                          }
+                                        });
+                                        var overlaySel = 'ytm-mobile-topbar-renderer,ytm-shorts-header-renderer,ytm-pivot-bar-renderer,#header-bar,.mobile-topbar-header,ytm-reel-player-overlay-renderer,reel-player-overlay-renderer,.reel-player-overlay-main-content,.reel-player-overlay-actions,ytm-reel-action-bar-view-model,reel-action-bar-view-model,ytm-reel-player-header-renderer,reel-player-header-renderer,.reel-player-header,.reel-player-footer,ytm-reel-metapanel-view-model,ytm-reel-channel-bar-view-model,ytm-subscribe-button-renderer,like-button-view-model,ytm-shorts-player-controls,shorts-player-controls,.ytp-caption-window-container,.caption-window,.ytp-unmute,.ytm-unmute-button,ytm-shorts-unmute-button-renderer,.ytp-chrome-top,.ytp-chrome-bottom,.ytp-watermark,.ytp-bezel,.ytp-gradient-top,.ytp-gradient-bottom';
+                                        document.querySelectorAll(overlaySel).forEach(function(el){
+                                          if (el.tagName === 'VIDEO' || el.querySelector('video')) return;
+                                          el.style.setProperty('opacity', '0', 'important');
+                                          el.style.setProperty('visibility', 'hidden', 'important');
+                                          el.style.setProperty('pointer-events', 'none', 'important');
+                                        });
+                                        var mp = document.getElementById('movie_player');
+                                        if (mp) {
+                                          for (var i = 0; i < mp.children.length; i++) {
+                                            var c = mp.children[i];
+                                            if (c.tagName === 'VIDEO' || c.querySelector('video')) continue;
+                                            c.style.setProperty('opacity', '0', 'important');
+                                            c.style.setProperty('visibility', 'hidden', 'important');
+                                            c.style.setProperty('pointer-events', 'none', 'important');
                                           }
                                         }
-                                        if (!activeVideo) {
-                                          for (var k = 0; k < videos.length; k++) {
-                                            if (videos[k].videoWidth > 0 || videos[k].readyState > 0 || videos[k].currentSrc) {
-                                              activeVideo = videos[k];
-                                              break;
-                                            }
-                                          }
-                                        }
-                                        if (!activeVideo) activeVideo = videos[0];
-                                        var cur = activeVideo;
-                                        while (cur && cur !== document.documentElement) {
-                                          var parent = cur.parentElement;
-                                          if (parent) {
-                                            var children = parent.children;
-                                            for (var j = 0; j < children.length; j++) {
-                                              var sib = children[j];
-                                              if (sib === cur) continue;
-                                              var tag = sib.tagName;
-                                              if (tag === 'SCRIPT' || tag === 'STYLE' || tag === 'LINK' || tag === 'TEMPLATE' || tag === 'META' || tag === 'TITLE') continue;
-                                              if (sib.contains(activeVideo)) continue;
-                                              sib.style.setProperty('opacity', '0', 'important');
-                                              sib.style.setProperty('visibility', 'hidden', 'important');
-                                              sib.style.setProperty('pointer-events', 'none', 'important');
-                                            }
-                                            cur = parent;
-                                          } else {
-                                            var root = cur.getRootNode && cur.getRootNode();
-                                            if (root && root.host) {
-                                              cur = root.host;
-                                            } else {
-                                              break;
-                                            }
-                                          }
-                                        }
+                                        document.querySelectorAll('button,[role="button"],ytm-logo').forEach(function(btn){
+                                          if (btn.tagName === 'VIDEO' || btn.querySelector('video')) return;
+                                          btn.style.setProperty('opacity', '0', 'important');
+                                          btn.style.setProperty('visibility', 'hidden', 'important');
+                                          btn.style.setProperty('pointer-events', 'none', 'important');
+                                        });
                                       } catch (e) {}
                                     }
 
@@ -1609,7 +1623,7 @@ private fun YouTubeReelWebView(
                                     window.chatoSetMuted = function(m) {
                                       window.__chatoMuted = !!m;
                                       applyAudioToPlayer(!!m);
-                                      isolateVideoOnly();
+                                      hideYouTubeChromeSafely();
                                     };
 
                                     window.chatoSetPaused = function(p) {
@@ -1637,7 +1651,7 @@ private fun YouTubeReelWebView(
                                           clearInterval(window.__chatoFastTimer);
                                           window.__chatoFastTimer = null;
                                         }
-                                      }, 80);
+                                      }, 100);
                                     }
 
                                     window.chatoSyncState = function(preloading, muted, paused) {
@@ -1649,7 +1663,7 @@ private fun YouTubeReelWebView(
                                         window.chatoSetPaused(!!paused);
                                         startFastPoll();
                                       }
-                                      isolateVideoOnly();
+                                      hideYouTubeChromeSafely();
                                       bindVideos();
                                     };
 
@@ -1683,9 +1697,9 @@ private fun YouTubeReelWebView(
                                     function notifyReadyIfPlaying(v) {
                                       if (!v) return;
                                       ensureVideoVisible(v);
-                                      isolateVideoOnly();
+                                      hideYouTubeChromeSafely();
                                       if (window.__chatoPreloading) {
-                                        if (v.readyState >= 2 && v.videoWidth > 0 && !window.__chatoPrebuffered) {
+                                        if (v.readyState >= 2 && v.videoWidth > 0 && v.currentTime > 0.04 && !window.__chatoPrebuffered) {
                                           window.__chatoPrebuffered = true;
                                           var mp = document.getElementById('movie_player');
                                           if (mp && typeof mp.pauseVideo === 'function') { try { mp.pauseVideo(); } catch (e) {} }
@@ -1697,14 +1711,14 @@ private fun YouTubeReelWebView(
                                         return;
                                       }
                                       if (window.__chatoReported) return;
-                                      if (!v.paused && v.videoWidth > 0 && (v.currentTime > 0.0 || v.readyState >= 2)) {
+                                      if (!v.paused && v.videoWidth > 0 && (v.currentTime > 0.01 || v.readyState >= 3)) {
                                         window.__chatoReported = true;
                                         if (window.ChatoBridge) window.ChatoBridge.onPlaying();
                                       }
                                     }
 
                                     function bindVideos() {
-                                      isolateVideoOnly();
+                                      hideYouTubeChromeSafely();
                                       var mp = document.getElementById('movie_player');
                                       var effectiveMuted = window.__chatoPreloading || window.__chatoMuted;
                                       var shouldBufferPreload = window.__chatoPreloading && !window.__chatoPrebuffered;
@@ -1778,8 +1792,8 @@ private fun YouTubeReelWebView(
                                           window.__chatoObsScheduled = true;
                                           setTimeout(function(){
                                             window.__chatoObsScheduled = false;
-                                            isolateVideoOnly();
-                                          }, 50);
+                                            hideYouTubeChromeSafely();
+                                          }, 60);
                                         }
                                       });
                                       window.__chatoObs.observe(document.documentElement, { childList: true, subtree: true });
