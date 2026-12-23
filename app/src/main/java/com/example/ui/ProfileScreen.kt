@@ -121,7 +121,7 @@ fun ProfileScreen(
     onSetAccountPrivacy: (Boolean) -> Unit,
     onUnblockUser: (String) -> Unit,
     onOpenCallHistory: () -> Unit,
-    reelsDataSaverEnabled: Boolean = false,
+    reelsDataSaverEnabled: Boolean = true,
     onToggleReelsDataSaver: (Boolean) -> Unit = {},
     onNotify: (String) -> Unit
 ) {
@@ -393,8 +393,8 @@ fun ProfileScreen(
                                         fontWeight = FontWeight.SemiBold
                                     )
                                     Text(
-                                        text = if (reelsDataSaverEnabled) "ON · 480p & no preload (saves net)"
-                                        else "OFF · HD 720p/1080p Reels",
+                                        text = if (reelsDataSaverEnabled) "ON · 360p & no preload (saves ~75% data)"
+                                        else "OFF · Crisp 720p HD Reels",
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )

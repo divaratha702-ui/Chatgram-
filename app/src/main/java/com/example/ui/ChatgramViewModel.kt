@@ -101,7 +101,7 @@ class ChatgramViewModel(
     private val _savedReels = MutableStateFlow<List<YouTubeReelItem>>(emptyList())
     val savedReels: StateFlow<List<YouTubeReelItem>> = _savedReels.asStateFlow()
 
-    private val _reelsDataSaver = MutableStateFlow(false)
+    private val _reelsDataSaver = MutableStateFlow(true)
     val reelsDataSaver: StateFlow<Boolean> = _reelsDataSaver.asStateFlow()
 
     private var nextReelsPageToken: String? = null
@@ -1231,8 +1231,8 @@ class ChatgramViewModel(
         _reelsDataSaver.value = enabled
         YouTubeReelsRepository.persistDataSaverEnabled(context, enabled)
         _events.tryEmit(
-            if (enabled) "Data Saver ON · Saves mobile data (360p, no preload)"
-            else "HD Quality ON · Crisp 720p/1080p Reels"
+            if (enabled) "Data Saver ON · 360p & no preload (saves ~75% data)"
+            else "HD Quality ON · Crisp 720p Reels"
         )
     }
 

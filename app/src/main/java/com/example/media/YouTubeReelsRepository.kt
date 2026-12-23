@@ -412,7 +412,7 @@ object YouTubeReelsRepository {
 
     fun loadDataSaverEnabled(context: Context): Boolean {
         return context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-            .getBoolean(KEY_DATA_SAVER, false)
+            .getBoolean(KEY_DATA_SAVER, true)
     }
 
     fun persistDataSaverEnabled(context: Context, enabled: Boolean) {
@@ -544,7 +544,7 @@ object YouTubeReelsRepository {
     private fun extractBestThumbnail(thumbs: JSONObject?, videoId: String, dataSaver: Boolean): String {
         if (thumbs != null) {
             val keys = if (dataSaver) {
-                listOf("high", "medium", "default")
+                listOf("medium", "default", "high")
             } else {
                 listOf("standard", "high", "medium", "default")
             }

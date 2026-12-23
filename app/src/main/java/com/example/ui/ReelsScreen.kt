@@ -382,6 +382,7 @@ fun ReelsScreen(
                                 isMuted = if (isPreloadSlot) true else isMuted,
                                 isPaused = if (isPreloadSlot) true else (isPaused || sharingReel != null),
                                 isPreloading = isPreloadSlot,
+                                dataSaverEnabled = dataSaverEnabled,
                                 playKick = if (isPreloadSlot) 0 else manualPlayKick,
                                 onPageLoaded = { loadedVideoIds = loadedVideoIds + evenSlotVideoId },
                                 onVideoPrebuffered = {
@@ -417,6 +418,7 @@ fun ReelsScreen(
                                 isMuted = if (isPreloadSlot) true else isMuted,
                                 isPaused = if (isPreloadSlot) true else (isPaused || sharingReel != null),
                                 isPreloading = isPreloadSlot,
+                                dataSaverEnabled = dataSaverEnabled,
                                 playKick = if (isPreloadSlot) 0 else manualPlayKick,
                                 onPageLoaded = { loadedVideoIds = loadedVideoIds + oddSlotVideoId },
                                 onVideoPrebuffered = {
@@ -1387,6 +1389,7 @@ private fun YouTubeReelWebView(
     isMuted: Boolean,
     isPaused: Boolean,
     isPreloading: Boolean = false,
+    dataSaverEnabled: Boolean = true,
     playKick: Int,
     onPageLoaded: () -> Unit,
     onVideoPrebuffered: () -> Unit = {},
@@ -1404,6 +1407,7 @@ private fun YouTubeReelWebView(
     val latestMutedState = rememberUpdatedState(isMuted || isPreloading)
     val latestPausedState = rememberUpdatedState(isPaused || hostPaused)
     val latestPreloadingState = rememberUpdatedState(isPreloading)
+    val latestDataSaverState = rememberUpdatedState(dataSaverEnabled)
 
     DisposableEffect(lifecycleOwner, videoId) {
         val observer = LifecycleEventObserver { _, event ->
@@ -1445,6 +1449,15 @@ private fun YouTubeReelWebView(
         webViewRef?.evaluateJavascript(
             "if(window.chatoSyncState){chatoSyncState($preloadingFlag,$effectiveMuted,$effectivePaused);}" +
                 "else{window.__chatoPreloading=$preloadingFlag;window.__chatoMuted=$effectiveMuted;window.__chatoPaused=$effectivePaused;}",
+            null
+        )
+    }
+
+    LaunchedEffect(dataSaverEnabled, videoId) {
+        val q = if (dataSaverEnabled) "medium" else "hd720"
+        val ds = if (dataSaverEnabled) "true" else "false"
+        webViewRef?.evaluateJavascript(
+            "if(window.chatoSetQuality){chatoSetQuality('$q',$ds);}",
             null
         )
     }
@@ -1504,9 +1517,10 @@ private fun YouTubeReelWebView(
 
                     override fun onPageStarted(view: WebView?, url: String?, favicon: Bitmap?) {
                         super.onPageStarted(view, url, favicon)
-                        // Avoid AV1 hardware decoder black-frame issues on some mobile chipsets; prefer H.264/VP9
+                        val targetQ = if (latestDataSaverState.value) "medium" else "hd720"
+                        // Avoid AV1 hardware decoder black-frame issues and cap initial ABR quality via yt-player-quality
                         view?.evaluateJavascript(
-                            "(function(){if(window.__chatoCodecPatched)return;window.__chatoCodecPatched=true;if(window.MediaSource&&MediaSource.isTypeSupported){var o=MediaSource.isTypeSupported.bind(MediaSource);MediaSource.isTypeSupported=function(t){if(t&&t.indexOf('av01')!==-1)return false;return o(t);};}})();",
+                            "(function(){try{localStorage.setItem('yt-player-quality',JSON.stringify({data:'$targetQ',expiration:Date.now()+86400000,creation:Date.now()}));}catch(e){}if(window.__chatoCodecPatched)return;window.__chatoCodecPatched=true;if(window.MediaSource&&MediaSource.isTypeSupported){var o=MediaSource.isTypeSupported.bind(MediaSource);MediaSource.isTypeSupported=function(t){if(t&&t.indexOf('av01')!==-1)return false;return o(t);};}})();",
                             null
                         )
                     }
@@ -1535,6 +1549,9 @@ private fun YouTubeReelWebView(
                                     window.__chatoPreloading = ${if (latestPreloadingState.value) "true" else "false"};
                                     window.__chatoMuted = ${if (latestMutedState.value) "true" else "false"};
                                     window.__chatoPaused = ${if (latestPausedState.value) "true" else "false"};
+                                    window.__chatoDataSaver = ${if (latestDataSaverState.value) "true" else "false"};
+                                    window.__chatoQuality = '${if (latestDataSaverState.value) "medium" else "hd720"}';
+                                    window.__chatoQualityApplied = '';
                                     window.__chatoPrebuffered = false;
                                     function ensureStyleTag() {
                                       try {
@@ -1717,6 +1734,21 @@ private fun YouTubeReelWebView(
                                       }
                                     }
 
+                                    window.chatoSetQuality = function(q, ds) {
+                                      window.__chatoQuality = q;
+                                      window.__chatoDataSaver = !!ds;
+                                      try {
+                                        localStorage.setItem('yt-player-quality', JSON.stringify({data: q, expiration: Date.now() + 86400000, creation: Date.now()}));
+                                      } catch (e) {}
+                                      var mp = document.getElementById('movie_player');
+                                      if (mp && window.__chatoQualityApplied !== q) {
+                                        window.__chatoQualityApplied = q;
+                                        try {
+                                          if (typeof mp.setPlaybackQuality === 'function') mp.setPlaybackQuality(q);
+                                        } catch (e) {}
+                                      }
+                                    };
+
                                     function bindVideos() {
                                       hideYouTubeChromeSafely();
                                       var mp = document.getElementById('movie_player');
@@ -1725,6 +1757,10 @@ private fun YouTubeReelWebView(
                                       var shouldPlayNow = (!window.__chatoPreloading && !window.__chatoPaused) || shouldBufferPreload;
                                       if (mp) {
                                         try {
+                                          if (window.__chatoQuality && window.__chatoQualityApplied !== window.__chatoQuality && typeof mp.setPlaybackQuality === 'function') {
+                                            window.__chatoQualityApplied = window.__chatoQuality;
+                                            mp.setPlaybackQuality(window.__chatoQuality);
+                                          }
                                           if (shouldPlayNow && typeof mp.getPlayerState === 'function' && mp.getPlayerState() !== 1 && typeof mp.playVideo === 'function') {
                                             mp.playVideo();
                                           }
@@ -1738,6 +1774,9 @@ private fun YouTubeReelWebView(
                                       }
                                       document.querySelectorAll('video').forEach(function(v){
                                         v.loop = true;
+                                        if (window.__chatoDataSaver) {
+                                          v.preload = 'metadata';
+                                        }
                                         if (v.muted !== effectiveMuted) {
                                           v.muted = effectiveMuted;
                                         }
