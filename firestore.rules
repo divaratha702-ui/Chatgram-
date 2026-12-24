@@ -43,7 +43,7 @@ service cloud.firestore {
              (data.approvalStatus == 'pending' || data.approvalStatus == 'approved' || data.approvalStatus == 'rejected') &&
              data.notificationsEnabled is bool &&
              data.darkThemeEnabled is bool &&
-             (!('themeColorIndex' in data) || (data.themeColorIndex is int && data.themeColorIndex >= 0 && data.themeColorIndex <= 5)) &&
+             (!('themeColorIndex' in data) || (data.themeColorIndex is int && data.themeColorIndex >= 0 && data.themeColorIndex <= 9)) &&
              data.appLockEnabled is bool &&
              data.appLockPinHash is string && data.appLockPinHash.size() <= 128 &&
              data.lockOnBackground is bool &&

@@ -392,7 +392,7 @@ class ChatgramViewModel(
                     hasInitializedLockCheck = true
                 }
                 .onFailure { error ->
-                    _events.tryEmit(error.localizedMessage ?: "Failed to initialize Chatgram")
+                    _events.tryEmit(error.localizedMessage ?: "Failed to initialize Chato")
                 }
         }
         viewModelScope.launch {
@@ -648,7 +648,7 @@ class ChatgramViewModel(
                 .onSuccess { profile ->
                     _searchedProfile.value = profile
                     if (profile == null) {
-                        _searchError.value = "No Chatgram ID found for @${rawHandle.trim().removePrefix("@").lowercase()}"
+                        _searchError.value = "No Chato ID found for @${rawHandle.trim().removePrefix("@").lowercase()}"
                     }
                 }
                 .onFailure {

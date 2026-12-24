@@ -1,6 +1,7 @@
 package com.example.ui
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -68,6 +69,9 @@ import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.example.data.ChatMessage
 import com.example.media.ChatgramMediaHelper
+import com.example.ui.theme.ChatBubbleStyle
+import com.example.ui.theme.LocalChatoAppearance
+import com.example.ui.theme.adaptiveReadTickColor
 import java.text.SimpleDateFormat
 import java.util.Locale
 
@@ -153,22 +157,52 @@ fun MessageBubbleItem(
             )
         }
 
-        Surface(
-            shape = RoundedCornerShape(
+        val bubbleStyle = LocalChatoAppearance.current.bubbleStyle
+        val isGlassOutline = bubbleStyle == ChatBubbleStyle.GLASS_OUTLINE
+        val bubbleShape = when (bubbleStyle) {
+            ChatBubbleStyle.CLASSIC_TAIL -> RoundedCornerShape(
                 topStart = 20.dp,
                 topEnd = 20.dp,
                 bottomStart = if (isMine) 20.dp else 6.dp,
                 bottomEnd = if (isMine) 6.dp else 20.dp
-            ),
-            color = if (isMine) {
-                MaterialTheme.colorScheme.primary
-            } else {
-                MaterialTheme.colorScheme.surface.copy(alpha = 0.94f)
-            },
-            tonalElevation = if (isMine) 0.dp else 2.dp,
+            )
+            ChatBubbleStyle.SOFT_PILL -> RoundedCornerShape(24.dp)
+            ChatBubbleStyle.CRISP_MODERN -> RoundedCornerShape(
+                topStart = 12.dp,
+                topEnd = 12.dp,
+                bottomStart = if (isMine) 12.dp else 4.dp,
+                bottomEnd = if (isMine) 4.dp else 12.dp
+            )
+            ChatBubbleStyle.GLASS_OUTLINE -> RoundedCornerShape(
+                topStart = 18.dp,
+                topEnd = 18.dp,
+                bottomStart = if (isMine) 18.dp else 6.dp,
+                bottomEnd = if (isMine) 6.dp else 18.dp
+            )
+        }
+        val bubbleBg = when {
+            isGlassOutline && isMine -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.85f)
+            isGlassOutline -> MaterialTheme.colorScheme.surface.copy(alpha = 0.78f)
+            isMine -> MaterialTheme.colorScheme.primary
+            else -> MaterialTheme.colorScheme.surface.copy(alpha = 0.94f)
+        }
+        val mineFg = if (isGlassOutline) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onPrimary
+        val bubbleBorder = if (isGlassOutline) {
+            BorderStroke(
+                1.2.dp,
+                if (isMine) MaterialTheme.colorScheme.primary.copy(alpha = 0.75f)
+                else MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)
+            )
+        } else null
+
+        Surface(
+            shape = bubbleShape,
+            color = bubbleBg,
+            border = bubbleBorder,
+            tonalElevation = if (isMine || isGlassOutline) 0.dp else 2.dp,
             modifier = Modifier
                 .widthIn(max = 310.dp)
-                .clip(RoundedCornerShape(20.dp))
+                .clip(bubbleShape)
                 .combinedClickable(
                     onClick = onSelectToggle,
                     onLongClick = {
@@ -184,7 +218,7 @@ fun MessageBubbleItem(
                         SimpleDateFormat("MMM d, h:mm a", Locale.getDefault()).format(message.scheduledAt.toDate())
                     }
                     Surface(
-                        color = if (isMine) MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.16f)
+                        color = if (isMine) mineFg.copy(alpha = 0.16f)
                         else MaterialTheme.colorScheme.secondaryContainer,
                         shape = RoundedCornerShape(10.dp),
                         modifier = Modifier
@@ -204,13 +238,13 @@ fun MessageBubbleItem(
                                 Icon(
                                     imageVector = Icons.Filled.ScheduleSend,
                                     contentDescription = "Scheduled",
-                                    tint = if (isMine) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSecondaryContainer,
+                                    tint = if (isMine) mineFg else MaterialTheme.colorScheme.onSecondaryContainer,
                                     modifier = Modifier.size(14.dp)
                                 )
                                 Text(
                                     text = "Scheduled · $fmt",
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = if (isMine) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSecondaryContainer,
+                                    color = if (isMine) mineFg else MaterialTheme.colorScheme.onSecondaryContainer,
                                     maxLines = 1,
                                     overflow = TextOverflow.Ellipsis
                                 )
@@ -220,14 +254,14 @@ fun MessageBubbleItem(
                                 Surface(
                                     onClick = onSendScheduledNow,
                                     shape = RoundedCornerShape(8.dp),
-                                    color = MaterialTheme.colorScheme.onPrimary,
+                                    color = mineFg,
                                     modifier = Modifier.minimumInteractiveComponentSize()
                                 ) {
                                     Text(
                                         text = "Send Now",
                                         style = MaterialTheme.typography.labelSmall,
                                         fontWeight = FontWeight.Bold,
-                                        color = MaterialTheme.colorScheme.primary,
+                                        color = bubbleBg.copy(alpha = 1f),
                                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
                                     )
                                 }
@@ -245,7 +279,7 @@ fun MessageBubbleItem(
                         Icon(
                             imageVector = Icons.AutoMirrored.Filled.Forward,
                             contentDescription = null,
-                            tint = if (isMine) MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.78f)
+                            tint = if (isMine) mineFg.copy(alpha = 0.78f)
                             else MaterialTheme.colorScheme.primary,
                             modifier = Modifier.size(13.dp)
                         )
@@ -253,7 +287,7 @@ fun MessageBubbleItem(
                             text = "Forwarded",
                             style = MaterialTheme.typography.labelSmall,
                             fontStyle = FontStyle.Italic,
-                            color = if (isMine) MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.78f)
+                            color = if (isMine) mineFg.copy(alpha = 0.78f)
                             else MaterialTheme.colorScheme.primary
                         )
                     }
@@ -262,7 +296,7 @@ fun MessageBubbleItem(
                 if (message.replyToPreview.isNotBlank()) {
                     Surface(
                         color = if (isMine) {
-                            MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.16f)
+                            mineFg.copy(alpha = 0.16f)
                         } else {
                             MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.55f)
                         },
@@ -276,7 +310,7 @@ fun MessageBubbleItem(
                                 text = message.replyToSender.ifBlank { "Reply" },
                                 style = MaterialTheme.typography.labelSmall,
                                 fontWeight = FontWeight.Bold,
-                                color = if (isMine) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.primary
+                                color = if (isMine) mineFg else MaterialTheme.colorScheme.primary
                             )
                             Text(
                                 text = message.replyToPreview,
@@ -284,7 +318,7 @@ fun MessageBubbleItem(
                                 maxLines = 2,
                                 overflow = TextOverflow.Ellipsis,
                                 color = if (isMine) {
-                                    MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.9f)
+                                    mineFg.copy(alpha = 0.9f)
                                 } else {
                                     MaterialTheme.colorScheme.onSurfaceVariant
                                 }
@@ -299,7 +333,7 @@ fun MessageBubbleItem(
                             val openedByRecipient = message.viewedBy.any { it != message.senderId }
                             val alreadyViewedByMe = currentUserId in message.viewedBy
                             val pillBg = if (isMine) {
-                                MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.16f)
+                                mineFg.copy(alpha = 0.16f)
                             } else {
                                 MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)
                             }
@@ -330,7 +364,7 @@ fun MessageBubbleItem(
                                             Icons.Filled.PhotoCamera
                                         },
                                         contentDescription = "View-once photo",
-                                        tint = if (isMine) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.primary,
+                                        tint = if (isMine) mineFg else MaterialTheme.colorScheme.primary,
                                         modifier = Modifier.size(20.dp)
                                     )
                                     Column(modifier = Modifier.weight(1f)) {
@@ -343,7 +377,7 @@ fun MessageBubbleItem(
                                             },
                                             style = MaterialTheme.typography.labelLarge,
                                             fontWeight = FontWeight.SemiBold,
-                                            color = if (isMine) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface
+                                            color = if (isMine) mineFg else MaterialTheme.colorScheme.onSurface
                                         )
                                         if (message.text.isNotBlank() && message.text != "Photo" && !alreadyViewedByMe) {
                                             Text(
@@ -351,7 +385,7 @@ fun MessageBubbleItem(
                                                 style = MaterialTheme.typography.bodySmall,
                                                 maxLines = 1,
                                                 overflow = TextOverflow.Ellipsis,
-                                                color = if (isMine) MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.85f)
+                                                color = if (isMine) mineFg.copy(alpha = 0.85f)
                                                 else MaterialTheme.colorScheme.onSurfaceVariant
                                             )
                                         }
@@ -374,14 +408,14 @@ fun MessageBubbleItem(
                                 Text(
                                     text = message.text,
                                     style = MaterialTheme.typography.bodyMedium,
-                                    color = if (isMine) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface
+                                    color = if (isMine) mineFg else MaterialTheme.colorScheme.onSurface
                                 )
                             }
                         } else {
                             Text(
                                 text = "📷 ${message.text}",
                                 style = MaterialTheme.typography.bodyLarge,
-                                color = if (isMine) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface
+                                color = if (isMine) mineFg else MaterialTheme.colorScheme.onSurface
                             )
                         }
                     }
@@ -394,7 +428,7 @@ fun MessageBubbleItem(
                             onClick = onToggleVoicePlay,
                             shape = RoundedCornerShape(14.dp),
                             color = if (isMine) {
-                                MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.16f)
+                                mineFg.copy(alpha = 0.16f)
                             } else {
                                 MaterialTheme.colorScheme.surfaceVariant
                             },
@@ -409,7 +443,7 @@ fun MessageBubbleItem(
                                         .size(36.dp)
                                         .clip(CircleShape)
                                         .background(
-                                            if (isMine) MaterialTheme.colorScheme.onPrimary
+                                            if (isMine) mineFg
                                             else MaterialTheme.colorScheme.primary
                                         ),
                                     contentAlignment = Alignment.Center
@@ -417,7 +451,7 @@ fun MessageBubbleItem(
                                     Icon(
                                         imageVector = if (isPlayingVoice) Icons.Filled.Pause else Icons.Filled.PlayArrow,
                                         contentDescription = if (isPlayingVoice) "Pause voice note" else "Play voice note",
-                                        tint = if (isMine) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onPrimary,
+                                        tint = if (isMine) bubbleBg.copy(alpha = 1f) else MaterialTheme.colorScheme.onPrimary,
                                         modifier = Modifier.size(20.dp)
                                     )
                                 }
@@ -427,12 +461,12 @@ fun MessageBubbleItem(
                                         text = if (isPlayingVoice) "Playing voice note…" else "Voice note",
                                         style = MaterialTheme.typography.labelLarge,
                                         fontWeight = FontWeight.SemiBold,
-                                        color = if (isMine) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface
+                                        color = if (isMine) mineFg else MaterialTheme.colorScheme.onSurface
                                     )
                                     Text(
                                         text = "Tap to play · $durText",
                                         style = MaterialTheme.typography.labelSmall,
-                                        color = if (isMine) MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.8f)
+                                        color = if (isMine) mineFg.copy(alpha = 0.8f)
                                         else MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 }
@@ -453,7 +487,10 @@ fun MessageBubbleItem(
                                 .clip(RoundedCornerShape(14.dp))
                                 .background(
                                     Brush.linearGradient(
-                                        listOf(Color(0xFF1E1338), Color(0xFF0C0A1A))
+                                        listOf(
+                                            MaterialTheme.colorScheme.primaryContainer,
+                                            MaterialTheme.colorScheme.surfaceVariant
+                                        )
                                     )
                                 )
                                 .clickable { onOpenVideo(message) }
@@ -509,7 +546,7 @@ fun MessageBubbleItem(
                             Text(
                                 text = message.text,
                                 style = MaterialTheme.typography.bodyMedium,
-                                color = if (isMine) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface
+                                color = if (isMine) mineFg else MaterialTheme.colorScheme.onSurface
                             )
                         }
                     }
@@ -521,7 +558,7 @@ fun MessageBubbleItem(
                             onClick = onOpenFile,
                             shape = RoundedCornerShape(14.dp),
                             color = if (isMine) {
-                                MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.16f)
+                                mineFg.copy(alpha = 0.16f)
                             } else {
                                 MaterialTheme.colorScheme.surfaceVariant
                             },
@@ -534,7 +571,7 @@ fun MessageBubbleItem(
                                 Icon(
                                     imageVector = Icons.Filled.AttachFile,
                                     contentDescription = "Document",
-                                    tint = if (isMine) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.primary,
+                                    tint = if (isMine) mineFg else MaterialTheme.colorScheme.primary,
                                     modifier = Modifier.size(22.dp)
                                 )
                                 Spacer(modifier = Modifier.width(8.dp))
@@ -545,12 +582,12 @@ fun MessageBubbleItem(
                                         fontWeight = FontWeight.SemiBold,
                                         maxLines = 1,
                                         overflow = TextOverflow.Ellipsis,
-                                        color = if (isMine) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface
+                                        color = if (isMine) mineFg else MaterialTheme.colorScheme.onSurface
                                     )
                                     Text(
                                         text = fileSubtitle,
                                         style = MaterialTheme.typography.labelSmall,
-                                        color = if (isMine) MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.8f)
+                                        color = if (isMine) mineFg.copy(alpha = 0.8f)
                                         else MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 }
@@ -569,14 +606,14 @@ fun MessageBubbleItem(
                                 Icon(
                                     imageVector = Icons.Filled.Poll,
                                     contentDescription = "Poll",
-                                    tint = if (isMine) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.secondary,
+                                    tint = if (isMine) mineFg else MaterialTheme.colorScheme.secondary,
                                     modifier = Modifier.size(18.dp)
                                 )
                                 Text(
                                     text = "POLL · $totalVotes vote${if (totalVotes == 1) "" else "s"}",
                                     style = MaterialTheme.typography.labelSmall,
                                     fontWeight = FontWeight.Bold,
-                                    color = if (isMine) MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.85f)
+                                    color = if (isMine) mineFg.copy(alpha = 0.85f)
                                     else MaterialTheme.colorScheme.secondary
                                 )
                             }
@@ -584,7 +621,7 @@ fun MessageBubbleItem(
                                 text = message.text,
                                 style = MaterialTheme.typography.titleSmall,
                                 fontWeight = FontWeight.Bold,
-                                color = if (isMine) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface
+                                color = if (isMine) mineFg else MaterialTheme.colorScheme.onSurface
                             )
                             message.pollOptions.forEachIndexed { idx, optionText ->
                                 val idxLong = idx.toLong()
@@ -596,7 +633,7 @@ fun MessageBubbleItem(
                                     onClick = { onVotePoll(idxLong) },
                                     shape = RoundedCornerShape(12.dp),
                                     color = if (isMine) {
-                                        MaterialTheme.colorScheme.onPrimary.copy(alpha = if (selected) 0.28f else 0.14f)
+                                        mineFg.copy(alpha = if (selected) 0.28f else 0.14f)
                                     } else {
                                         if (selected) MaterialTheme.colorScheme.primaryContainer
                                         else MaterialTheme.colorScheme.surfaceVariant
@@ -613,7 +650,7 @@ fun MessageBubbleItem(
                                                     .matchParentSize()
                                                     .fillMaxWidth(fraction)
                                                     .background(
-                                                        if (isMine) MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.18f)
+                                                        if (isMine) mineFg.copy(alpha = 0.18f)
                                                         else MaterialTheme.colorScheme.primary.copy(alpha = 0.18f)
                                                     )
                                             )
@@ -634,7 +671,7 @@ fun MessageBubbleItem(
                                                     Icon(
                                                         imageVector = Icons.Filled.CheckCircle,
                                                         contentDescription = "Your vote",
-                                                        tint = if (isMine) MaterialTheme.colorScheme.onPrimary
+                                                        tint = if (isMine) mineFg
                                                         else MaterialTheme.colorScheme.primary,
                                                         modifier = Modifier.size(16.dp)
                                                     )
@@ -643,7 +680,7 @@ fun MessageBubbleItem(
                                                     text = optionText,
                                                     style = MaterialTheme.typography.bodyMedium,
                                                     fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
-                                                    color = if (isMine) MaterialTheme.colorScheme.onPrimary
+                                                    color = if (isMine) mineFg
                                                     else MaterialTheme.colorScheme.onSurface
                                                 )
                                             }
@@ -652,7 +689,7 @@ fun MessageBubbleItem(
                                                 text = "$count ($pct%)",
                                                 style = MaterialTheme.typography.labelSmall,
                                                 fontWeight = FontWeight.SemiBold,
-                                                color = if (isMine) MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.9f)
+                                                color = if (isMine) mineFg.copy(alpha = 0.9f)
                                                 else MaterialTheme.colorScheme.onSurfaceVariant
                                             )
                                         }
@@ -666,7 +703,7 @@ fun MessageBubbleItem(
                         Text(
                             text = message.text,
                             style = MaterialTheme.typography.bodyLarge,
-                            color = if (isMine) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurface
+                            color = if (isMine) mineFg else MaterialTheme.colorScheme.onSurface
                         )
                     }
                 }
@@ -682,7 +719,7 @@ fun MessageBubbleItem(
                         Icon(
                             imageVector = Icons.Filled.LockClock,
                             contentDescription = "Scheduled message",
-                            tint = if (isMine) MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.72f)
+                            tint = if (isMine) mineFg.copy(alpha = 0.72f)
                             else MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.size(12.dp)
                         )
@@ -691,7 +728,7 @@ fun MessageBubbleItem(
                         Icon(
                             imageVector = Icons.Filled.Timer,
                             contentDescription = "Disappearing message",
-                            tint = if (isMine) MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.72f)
+                            tint = if (isMine) mineFg.copy(alpha = 0.72f)
                             else MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.size(12.dp)
                         )
@@ -710,7 +747,7 @@ fun MessageBubbleItem(
                             style = MaterialTheme.typography.labelSmall,
                             fontStyle = FontStyle.Italic,
                             color = if (isMine) {
-                                MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.72f)
+                                mineFg.copy(alpha = 0.72f)
                             } else {
                                 MaterialTheme.colorScheme.onSurfaceVariant
                             }
@@ -720,27 +757,28 @@ fun MessageBubbleItem(
                         text = formatRelativeTimestamp(message.createdAt),
                         style = MaterialTheme.typography.labelSmall,
                         color = if (isMine) {
-                            MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.78f)
+                            mineFg.copy(alpha = 0.78f)
                         } else {
                             MaterialTheme.colorScheme.onSurfaceVariant
                         }
                     )
                     if (isMine && !isPendingScheduled) {
+                        val readTickColor = adaptiveReadTickColor(bubbleBg, mineFg, isGlassOutline)
                         val (tickIcon, tickDesc, tickTint) = when (tickState) {
                             MessageTickState.SENT_SINGLE -> Triple(
                                 Icons.Filled.Done,
                                 "Sent",
-                                MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.72f)
+                                mineFg.copy(alpha = 0.72f)
                             )
                             MessageTickState.DELIVERED_DOUBLE -> Triple(
                                 Icons.Filled.DoneAll,
                                 "Delivered",
-                                MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.78f)
+                                mineFg.copy(alpha = 0.78f)
                             )
                             MessageTickState.READ_BLUE -> Triple(
                                 Icons.Filled.DoneAll,
                                 "Read",
-                                Color(0xFF38BDF8)
+                                readTickColor
                             )
                         }
                         Icon(

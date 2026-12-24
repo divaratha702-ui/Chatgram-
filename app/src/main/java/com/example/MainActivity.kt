@@ -98,7 +98,11 @@ import com.example.ui.PendingLoginCredentials
 import com.example.ui.ProfileScreen
 import com.example.ui.WallpaperPickerSheet
 import com.example.ui.resolveChatTitle
+import com.example.ui.theme.ChatBubbleStyle
+import com.example.ui.theme.ChatgramSurfaceStyle
 import com.example.ui.theme.ChatgramTheme
+import com.example.ui.theme.ChatoAppearanceState
+import com.example.ui.theme.ChatoThemePrefs
 import com.google.firebase.Firebase
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.auth
@@ -123,8 +127,10 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 fun AppContent() {
+    val context = LocalContext.current
     var currentUser by remember { mutableStateOf(Firebase.auth.currentUser) }
     var pendingCredentials by remember { mutableStateOf<PendingLoginCredentials?>(null) }
+    var appearancePrefs by remember { mutableStateOf(ChatoThemePrefs.load(context)) }
 
     DisposableEffect(Unit) {
         val listener = FirebaseAuth.AuthStateListener { auth ->
@@ -136,12 +142,17 @@ fun AppContent() {
 
     val user = currentUser
     if (user == null) {
-        val ctx = LocalContext.current
         LaunchedEffect(Unit) {
             ChatgramNotificationCoordinator.isAppInForeground = false
-            ChatgramNotificationCoordinator.stop(ctx)
+            ChatgramNotificationCoordinator.stop(context)
         }
-        ChatgramTheme(darkTheme = true, themeColorIndex = 0) {
+        ChatgramTheme(
+            darkTheme = true,
+            themeColorIndex = appearancePrefs.themeColorIndex,
+            dynamicColor = appearancePrefs.dynamicColor,
+            surfaceStyle = appearancePrefs.surfaceStyle,
+            bubbleStyle = appearancePrefs.bubbleStyle
+        ) {
             AuthScreen(
                 onAuthSuccess = { pending ->
                     pendingCredentials = pending
@@ -155,6 +166,23 @@ fun AppContent() {
             ChatgramMainShell(
                 currentUserId = uid,
                 pendingCredentials = pendingCredentials,
+                appearancePrefs = appearancePrefs,
+                onUpdateSurfaceStyle = { style ->
+                    ChatoThemePrefs.saveSurfaceStyle(context, style)
+                    appearancePrefs = appearancePrefs.copy(surfaceStyle = style)
+                },
+                onUpdateBubbleStyle = { style ->
+                    ChatoThemePrefs.saveBubbleStyle(context, style)
+                    appearancePrefs = appearancePrefs.copy(bubbleStyle = style)
+                },
+                onUpdateDynamicColor = { enabled ->
+                    ChatoThemePrefs.saveDynamicColor(context, enabled)
+                    appearancePrefs = appearancePrefs.copy(dynamicColor = enabled)
+                },
+                onSyncDisplayPrefs = { dark, idx ->
+                    ChatoThemePrefs.saveDisplay(context, dark, idx)
+                    appearancePrefs = appearancePrefs.copy(darkTheme = dark, themeColorIndex = idx)
+                },
                 onConsumedPendingCredentials = { pendingCredentials = null }
             )
         }
@@ -165,6 +193,11 @@ fun AppContent() {
 fun ChatgramMainShell(
     currentUserId: String,
     pendingCredentials: PendingLoginCredentials?,
+    appearancePrefs: ChatoAppearanceState,
+    onUpdateSurfaceStyle: (ChatgramSurfaceStyle) -> Unit,
+    onUpdateBubbleStyle: (ChatBubbleStyle) -> Unit,
+    onUpdateDynamicColor: (Boolean) -> Unit,
+    onSyncDisplayPrefs: (Boolean, Int) -> Unit,
     onConsumedPendingCredentials: () -> Unit
 ) {
     val viewModel: ChatgramViewModel = viewModel(
@@ -236,15 +269,26 @@ fun ChatgramMainShell(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    val darkTheme = userAccount?.darkThemeEnabled ?: true
-    val themeColorIndex = (userAccount?.themeColorIndex ?: 0L).toInt()
+    val darkTheme = userAccount?.darkThemeEnabled ?: appearancePrefs.darkTheme
+    val themeColorIndex = (userAccount?.themeColorIndex ?: appearancePrefs.themeColorIndex.toLong()).toInt()
+
+    LaunchedEffect(userAccount?.darkThemeEnabled, userAccount?.themeColorIndex) {
+        val acc = userAccount ?: return@LaunchedEffect
+        onSyncDisplayPrefs(acc.darkThemeEnabled, acc.themeColorIndex.toInt().coerceIn(0, 9))
+    }
 
     val isOwnerAdmin = remember(currentUserId) {
         val u = Firebase.auth.currentUser
         u != null && u.isEmailVerified && u.email.equals(ChatgramRepository.ADMIN_EMAIL, ignoreCase = true)
     }
 
-    ChatgramTheme(darkTheme = darkTheme, themeColorIndex = themeColorIndex) {
+    ChatgramTheme(
+        darkTheme = darkTheme,
+        themeColorIndex = themeColorIndex,
+        dynamicColor = appearancePrefs.dynamicColor,
+        surfaceStyle = appearancePrefs.surfaceStyle,
+        bubbleStyle = appearancePrefs.bubbleStyle
+    ) {
         val account = userAccount
         when {
             account == null -> {
@@ -297,6 +341,9 @@ fun ChatgramMainShell(
                     searchError = searchError,
                     requesterProfiles = requesterProfiles,
                     chatPeerProfiles = chatPeerProfiles,
+                    onUpdateSurfaceStyle = onUpdateSurfaceStyle,
+                    onUpdateBubbleStyle = onUpdateBubbleStyle,
+                    onUpdateDynamicColor = onUpdateDynamicColor,
                     isBusy = isBusy
                 )
             }
@@ -325,6 +372,9 @@ private fun ChatgramApprovedContent(
     searchError: String?,
     requesterProfiles: Map<String, com.example.data.PublicProfile>,
     chatPeerProfiles: Map<String, com.example.data.PublicProfile>,
+    onUpdateSurfaceStyle: (ChatgramSurfaceStyle) -> Unit,
+    onUpdateBubbleStyle: (ChatBubbleStyle) -> Unit,
+    onUpdateDynamicColor: (Boolean) -> Unit,
     isBusy: Boolean
 ) {
     val context = LocalContext.current
@@ -681,6 +731,9 @@ private fun ChatgramApprovedContent(
                             onSaveAppLock = viewModel::updateAppLock,
                             onLockNow = viewModel::lockAppNow,
                             onUpdateTheme = viewModel::updateThemeAppearance,
+                            onUpdateSurfaceStyle = onUpdateSurfaceStyle,
+                            onUpdateBubbleStyle = onUpdateBubbleStyle,
+                            onUpdateDynamicColor = onUpdateDynamicColor,
                             onSetAccountPrivacy = viewModel::setAccountPrivacy,
                             onUnblockUser = { uid -> viewModel.setUserBlocked(uid, false) },
                             onOpenCallHistory = {

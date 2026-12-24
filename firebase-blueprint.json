@@ -13,7 +13,7 @@
         "approvalStatus": { "type": "string", "enum": ["pending", "approved", "rejected"], "description": "Admin approval gate state." },
         "notificationsEnabled": { "type": "boolean", "description": "Push/in-app alert toggle." },
         "darkThemeEnabled": { "type": "boolean", "description": "Dark (Black) vs Light (White) theme toggle." },
-        "themeColorIndex": { "type": "integer", "description": "Selected Chatgram accent theme index (0..5)." },
+        "themeColorIndex": { "type": "integer", "description": "Selected Chato accent theme index (0..9)." },
         "appLockEnabled": { "type": "boolean", "description": "Whether App Lock PIN is active." },
         "appLockPinHash": { "type": "string", "description": "SHA-256 hash of user App Lock PIN." },
         "lockOnBackground": { "type": "boolean", "description": "Auto-lock when app returns from background." },

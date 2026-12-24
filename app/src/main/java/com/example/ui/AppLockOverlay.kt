@@ -54,6 +54,7 @@ import androidx.credentials.CredentialManager
 import com.example.R
 import com.example.auth.signOut
 import com.example.media.ChatgramBiometricHelper
+import com.example.ui.theme.blendTowardsBase
 
 @Composable
 fun AppLockOverlay(
@@ -100,14 +101,16 @@ fun AppLockOverlay(
         }
     }
 
-    // Force high-contrast white ink on deep dark gradient regardless of active app theme
+    // Force high-contrast white ink on deep theme-tinted dark gradient regardless of active app theme
+    val topGlow = blendTowardsBase(MaterialTheme.colorScheme.primary, Color(0xFF07070F), 0.16f)
+    val bottomGlow = blendTowardsBase(MaterialTheme.colorScheme.tertiary, Color(0xFF06060C), 0.08f)
     CompositionLocalProvider(LocalContentColor provides Color.White) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
                 .background(
                     Brush.verticalGradient(
-                        listOf(Color(0xFF140929), Color(0xFF07070F))
+                        listOf(topGlow, bottomGlow)
                     )
                 )
                 .safeDrawingPadding(),
@@ -156,7 +159,7 @@ fun AppLockOverlay(
                         Text(
                             text = subtitle,
                             style = MaterialTheme.typography.bodySmall,
-                            color = Color(0xFFD6CFF0),
+                            color = Color.White.copy(alpha = 0.78f),
                             textAlign = TextAlign.Center
                         )
                     }
@@ -258,7 +261,7 @@ fun AppLockOverlay(
                     Text(
                         text = "Set an App Lock PIN in Profile -> Privacy & Security for stronger protection.",
                         style = MaterialTheme.typography.bodySmall,
-                        color = Color(0xFFD6CFF0),
+                        color = Color.White.copy(alpha = 0.78f),
                         textAlign = TextAlign.Center
                     )
                 }

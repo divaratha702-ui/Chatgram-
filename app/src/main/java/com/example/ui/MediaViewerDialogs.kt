@@ -918,7 +918,7 @@ private fun InAppPdfViewerDialog(
         )
     ) {
         Surface(
-            color = Color(0xFF14121E),
+            color = Color(0xFF0D0F14),
             modifier = Modifier.fillMaxSize()
         ) {
             Column(
@@ -985,8 +985,14 @@ private fun InAppPdfViewerDialog(
                                     color = Color.White
                                 )
                                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                    OutlinedButton(onClick = onSaveToDownloads) { Text("Save") }
-                                    Button(onClick = onOpenExternal) { Text("Open With App") }
+                                    OutlinedButton(
+                                        onClick = onSaveToDownloads,
+                                        modifier = Modifier.height(48.dp)
+                                    ) { Text("Save") }
+                                    Button(
+                                        onClick = onOpenExternal,
+                                        modifier = Modifier.height(48.dp)
+                                    ) { Text("Open With App") }
                                 }
                             }
                         }

@@ -405,7 +405,19 @@ fun ChatDetailScreen(
     val otherPeerId = if (isDirectPeer) room?.participantIds?.firstOrNull { it != currentUserId } else null
     val presence = if (isDirectPeer) formatInstagramPresence(peerProfile) else null
 
-    val nowMs = remember(room?.typingMap) { System.currentTimeMillis() }
+    var nowMs by remember(room?.typingMap) { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(room?.typingMap, currentUserId) {
+        val map = room?.typingMap.orEmpty()
+        val hasRemoteTyper = map.keys.any { it != currentUserId }
+        while (hasRemoteTyper) {
+            nowMs = System.currentTimeMillis()
+            val anyActive = map.entries.any { (uid, raw) ->
+                uid != currentUserId && (nowMs - (raw.split("|").getOrNull(1)?.toLongOrNull() ?: 0L) <= 10_000L)
+            }
+            if (!anyActive) break
+            delay(2000L)
+        }
+    }
     val activeTypers = remember(room?.typingMap, currentUserId, nowMs) {
         room?.typingMap.orEmpty().entries.mapNotNull { (uid, raw) ->
             if (uid == currentUserId) return@mapNotNull null

@@ -132,7 +132,11 @@ import com.example.data.MomentPost
 import com.example.data.PublicProfile
 import com.example.media.ChatgramMediaHelper
 import com.example.ui.theme.AccentPalette
+import com.example.ui.theme.ChatBubbleStyle
+import com.example.ui.theme.ChatgramSurfaceStyle
+import com.example.ui.theme.LocalChatoAppearance
 import com.example.ui.theme.OnlineGreen
+import com.example.ui.theme.adaptiveReadTickColor
 import com.google.firebase.Timestamp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -168,7 +172,9 @@ fun formatInstagramPresence(profile: PublicProfile?): PresenceDisplay {
 
 @Composable
 fun ChatgramAuroraBackdrop(modifier: Modifier = Modifier) {
+    val surfaceStyle = LocalChatoAppearance.current.surfaceStyle
     val primaryGlow = MaterialTheme.colorScheme.primary
+    val secondaryGlow = MaterialTheme.colorScheme.secondary
     val tertiaryGlow = MaterialTheme.colorScheme.tertiary
     val bgColor = MaterialTheme.colorScheme.background
     Canvas(
@@ -176,20 +182,57 @@ fun ChatgramAuroraBackdrop(modifier: Modifier = Modifier) {
             .fillMaxSize()
             .background(bgColor)
     ) {
-        drawRect(
-            brush = Brush.radialGradient(
-                colors = listOf(primaryGlow.copy(alpha = 0.16f), Color.Transparent),
-                center = Offset(size.width * 0.15f, size.height * 0.08f),
-                radius = size.maxDimension * 0.55f
-            )
-        )
-        drawRect(
-            brush = Brush.radialGradient(
-                colors = listOf(tertiaryGlow.copy(alpha = 0.12f), Color.Transparent),
-                center = Offset(size.width * 0.92f, size.height * 0.78f),
-                radius = size.maxDimension * 0.5f
-            )
-        )
+        when (surfaceStyle) {
+            ChatgramSurfaceStyle.MINIMAL_CLEAN -> Unit
+            ChatgramSurfaceStyle.SOFT_MATTE -> {
+                drawRect(
+                    brush = Brush.radialGradient(
+                        colors = listOf(primaryGlow.copy(alpha = 0.08f), Color.Transparent),
+                        center = Offset(size.width * 0.2f, size.height * 0.12f),
+                        radius = size.maxDimension * 0.65f
+                    )
+                )
+            }
+            ChatgramSurfaceStyle.VIBRANT_AURORA -> {
+                drawRect(
+                    brush = Brush.radialGradient(
+                        colors = listOf(primaryGlow.copy(alpha = 0.28f), Color.Transparent),
+                        center = Offset(size.width * 0.14f, size.height * 0.06f),
+                        radius = size.maxDimension * 0.62f
+                    )
+                )
+                drawRect(
+                    brush = Brush.radialGradient(
+                        colors = listOf(tertiaryGlow.copy(alpha = 0.24f), Color.Transparent),
+                        center = Offset(size.width * 0.9f, size.height * 0.72f),
+                        radius = size.maxDimension * 0.58f
+                    )
+                )
+                drawRect(
+                    brush = Brush.radialGradient(
+                        colors = listOf(secondaryGlow.copy(alpha = 0.14f), Color.Transparent),
+                        center = Offset(size.width * 0.8f, size.height * 0.18f),
+                        radius = size.maxDimension * 0.45f
+                    )
+                )
+            }
+            ChatgramSurfaceStyle.NEON_GLASS -> {
+                drawRect(
+                    brush = Brush.radialGradient(
+                        colors = listOf(primaryGlow.copy(alpha = 0.16f), Color.Transparent),
+                        center = Offset(size.width * 0.15f, size.height * 0.08f),
+                        radius = size.maxDimension * 0.55f
+                    )
+                )
+                drawRect(
+                    brush = Brush.radialGradient(
+                        colors = listOf(tertiaryGlow.copy(alpha = 0.12f), Color.Transparent),
+                        center = Offset(size.width * 0.92f, size.height * 0.78f),
+                        radius = size.maxDimension * 0.5f
+                    )
+                )
+            }
+        }
     }
 }
 
@@ -202,36 +245,71 @@ fun NeonGlassCard(
     onClick: (() -> Unit)? = null,
     content: @Composable () -> Unit
 ) {
-    val borderBrush = Brush.linearGradient(
-        if (highlightBorder) {
-            listOf(
-                MaterialTheme.colorScheme.primary.copy(alpha = 0.45f),
-                MaterialTheme.colorScheme.tertiary.copy(alpha = 0.25f),
-                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+    val surfaceStyle = LocalChatoAppearance.current.surfaceStyle
+    val containerColor = when (surfaceStyle) {
+        ChatgramSurfaceStyle.NEON_GLASS -> MaterialTheme.colorScheme.surface.copy(alpha = containerAlpha)
+        ChatgramSurfaceStyle.SOFT_MATTE -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.78f)
+        ChatgramSurfaceStyle.MINIMAL_CLEAN -> MaterialTheme.colorScheme.surface
+        ChatgramSurfaceStyle.VIBRANT_AURORA -> MaterialTheme.colorScheme.surface.copy(alpha = (containerAlpha - 0.06f).coerceIn(0.75f, 0.92f))
+    }
+    val borderStroke = when (surfaceStyle) {
+        ChatgramSurfaceStyle.MINIMAL_CLEAN -> BorderStroke(
+            width = if (highlightBorder) 1.dp else 0.75.dp,
+            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.85f)
+        )
+        ChatgramSurfaceStyle.SOFT_MATTE -> BorderStroke(
+            width = 1.dp,
+            color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+        )
+        ChatgramSurfaceStyle.VIBRANT_AURORA -> BorderStroke(
+            width = if (highlightBorder) 1.5.dp else 1.dp,
+            brush = Brush.linearGradient(
+                listOf(
+                    MaterialTheme.colorScheme.primary.copy(alpha = if (highlightBorder) 0.72f else 0.35f),
+                    MaterialTheme.colorScheme.tertiary.copy(alpha = if (highlightBorder) 0.55f else 0.25f)
+                )
             )
-        } else {
-            listOf(
-                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f),
-                MaterialTheme.colorScheme.primary.copy(alpha = 0.18f)
+        )
+        ChatgramSurfaceStyle.NEON_GLASS -> BorderStroke(
+            width = 1.dp,
+            brush = Brush.linearGradient(
+                if (highlightBorder) {
+                    listOf(
+                        MaterialTheme.colorScheme.primary.copy(alpha = 0.45f),
+                        MaterialTheme.colorScheme.tertiary.copy(alpha = 0.25f),
+                        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+                    )
+                } else {
+                    listOf(
+                        MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.55f),
+                        MaterialTheme.colorScheme.primary.copy(alpha = 0.18f)
+                    )
+                }
             )
-        }
-    )
+        )
+    }
+    val elevation = when (surfaceStyle) {
+        ChatgramSurfaceStyle.MINIMAL_CLEAN -> 0.dp
+        ChatgramSurfaceStyle.SOFT_MATTE -> 1.dp
+        ChatgramSurfaceStyle.NEON_GLASS -> 2.dp
+        ChatgramSurfaceStyle.VIBRANT_AURORA -> 4.dp
+    }
     if (onClick != null) {
         Surface(
             onClick = onClick,
             shape = shape,
-            color = MaterialTheme.colorScheme.surface.copy(alpha = containerAlpha),
-            border = androidx.compose.foundation.BorderStroke(1.dp, borderBrush),
-            tonalElevation = 2.dp,
+            color = containerColor,
+            border = borderStroke,
+            tonalElevation = elevation,
             modifier = modifier,
             content = content
         )
     } else {
         Surface(
             shape = shape,
-            color = MaterialTheme.colorScheme.surface.copy(alpha = containerAlpha),
-            border = androidx.compose.foundation.BorderStroke(1.dp, borderBrush),
-            tonalElevation = 2.dp,
+            color = containerColor,
+            border = borderStroke,
+            tonalElevation = elevation,
             modifier = modifier,
             content = content
         )
@@ -589,7 +667,12 @@ fun WallpaperPickerSheet(
                                             .background(MaterialTheme.colorScheme.primary),
                                         contentAlignment = Alignment.Center
                                     ) {
-                                        Text("C", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                        Text(
+                                            "C",
+                                            color = MaterialTheme.colorScheme.onPrimary,
+                                            fontSize = 11.sp,
+                                            fontWeight = FontWeight.Bold
+                                        )
                                     }
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(
@@ -671,18 +754,34 @@ fun WallpaperPickerSheet(
                                     }
 
                                     // Outgoing bubble
+                                    val bubbleStyle = LocalChatoAppearance.current.bubbleStyle
+                                    val isGlassBubble = bubbleStyle == ChatBubbleStyle.GLASS_OUTLINE
+                                    val outShape = when (bubbleStyle) {
+                                        ChatBubbleStyle.SOFT_PILL -> RoundedCornerShape(16.dp)
+                                        ChatBubbleStyle.CRISP_MODERN -> RoundedCornerShape(10.dp, 4.dp, 10.dp, 10.dp)
+                                        else -> RoundedCornerShape(14.dp, 14.dp, 4.dp, 14.dp)
+                                    }
+                                    val outBg = if (isGlassBubble) {
+                                        MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.85f)
+                                    } else {
+                                        MaterialTheme.colorScheme.primary
+                                    }
+                                    val outFg = if (isGlassBubble) {
+                                        MaterialTheme.colorScheme.onPrimaryContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.onPrimary
+                                    }
+                                    val outTickColor = adaptiveReadTickColor(outBg, outFg, isGlassBubble)
                                     Box(
                                         modifier = Modifier.fillMaxWidth(),
                                         contentAlignment = Alignment.CenterEnd
                                     ) {
                                         Surface(
-                                            shape = RoundedCornerShape(
-                                                topStart = 14.dp,
-                                                topEnd = 4.dp,
-                                                bottomStart = 14.dp,
-                                                bottomEnd = 14.dp
-                                            ),
-                                            color = MaterialTheme.colorScheme.primary,
+                                            shape = outShape,
+                                            color = outBg,
+                                            border = if (isGlassBubble) {
+                                                BorderStroke(1.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.7f))
+                                            } else null,
                                             modifier = Modifier.widthIn(max = 185.dp)
                                         ) {
                                             Column(modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)) {
@@ -690,12 +789,12 @@ fun WallpaperPickerSheet(
                                                     text = "Clean, crisp & easy to read ✨",
                                                     style = MaterialTheme.typography.bodySmall,
                                                     fontSize = 11.sp,
-                                                    color = MaterialTheme.colorScheme.onPrimary
+                                                    color = outFg
                                                 )
                                                 Text(
                                                     text = "10:25 AM ✓✓",
                                                     fontSize = 8.sp,
-                                                    color = Color(0xFFBAE6FD),
+                                                    color = outTickColor,
                                                     modifier = Modifier.align(Alignment.End)
                                                 )
                                             }

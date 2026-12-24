@@ -86,7 +86,7 @@ class ChatgramRepository(
                             "approvalStatus" to if (isAdmin) "approved" else existing.approvalStatus.ifBlank { "pending" },
                             "notificationsEnabled" to existing.notificationsEnabled,
                             "darkThemeEnabled" to existing.darkThemeEnabled,
-                            "themeColorIndex" to existing.themeColorIndex.coerceIn(0L, 5L),
+                            "themeColorIndex" to existing.themeColorIndex.coerceIn(0L, 9L),
                             "appLockEnabled" to existing.appLockEnabled,
                             "appLockPinHash" to existing.appLockPinHash,
                             "lockOnBackground" to existing.lockOnBackground,
@@ -569,7 +569,7 @@ class ChatgramRepository(
             userRef.update(
                 mapOf(
                     "darkThemeEnabled" to darkTheme,
-                    "themeColorIndex" to themeColorIndex.coerceIn(0L, 5L),
+                    "themeColorIndex" to themeColorIndex.coerceIn(0L, 9L),
                     "updatedAt" to FieldValue.serverTimestamp()
                 )
             ).await()

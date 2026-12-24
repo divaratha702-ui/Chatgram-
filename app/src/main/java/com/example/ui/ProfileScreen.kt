@@ -36,8 +36,10 @@ import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.Logout
 import androidx.compose.material.icons.filled.AddPhotoAlternate
 import androidx.compose.material.icons.filled.AlternateEmail
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Block
 import androidx.compose.material.icons.filled.Call
+import androidx.compose.material.icons.filled.ChatBubble
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.ContentCopy
@@ -45,6 +47,7 @@ import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Fingerprint
+import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.LightMode
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Palette
@@ -94,7 +97,11 @@ import com.example.media.ChatgramBiometricHelper
 import com.example.media.ChatgramMediaHelper
 import com.example.media.ChatgramNotificationHelper
 import com.example.ui.theme.AccentPalette
+import com.example.ui.theme.ChatBubbleStyle
+import com.example.ui.theme.ChatgramSurfaceStyle
 import com.example.ui.theme.ChatgramThemePreset
+import com.example.ui.theme.LocalChatoAppearance
+import com.example.ui.theme.adaptiveReadTickColor
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -117,6 +124,9 @@ fun ProfileScreen(
     onSaveAppLock: (Boolean, String?, Boolean, Boolean) -> Unit,
     onLockNow: () -> Unit,
     onUpdateTheme: (Boolean, Long) -> Unit,
+    onUpdateSurfaceStyle: (ChatgramSurfaceStyle) -> Unit,
+    onUpdateBubbleStyle: (ChatBubbleStyle) -> Unit,
+    onUpdateDynamicColor: (Boolean) -> Unit,
     onSetAccountPrivacy: (Boolean) -> Unit,
     onUnblockUser: (String) -> Unit,
     onOpenCallHistory: () -> Unit,
@@ -220,8 +230,9 @@ fun ProfileScreen(
     val emojiChoices = listOf("💬", "👑", "🚀", "⚡", "🎨", "🎧", "☕", "🔥")
     val blockedIds = userAccount?.blockedUserIds.orEmpty()
     val isPrivateAccount = userAccount?.accountPrivacy == "private"
-    val darkThemeEnabled = userAccount?.darkThemeEnabled ?: true
-    val activeColorIndex = (userAccount?.themeColorIndex ?: 0L).toInt()
+    val appearance = LocalChatoAppearance.current
+    val darkThemeEnabled = userAccount?.darkThemeEnabled ?: appearance.darkTheme
+    val activeColorIndex = (userAccount?.themeColorIndex ?: appearance.themeColorIndex.toLong()).toInt()
     val activePreset = ChatgramThemePreset.fromIndex(activeColorIndex)
 
     Box(
@@ -326,10 +337,15 @@ fun ProfileScreen(
                         modifier = Modifier.fillMaxWidth()
                     ) {
                         Column(modifier = Modifier.fillMaxWidth()) {
+                            val presetLabel = if (appearance.dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                                "Dynamic"
+                            } else {
+                                activePreset.label
+                            }
                             ProfileGroupedRow(
                                 icon = Icons.Filled.Palette,
                                 title = "Theme & Appearance",
-                                subtitle = "${if (darkThemeEnabled) "Black Mode" else "White Mode"} · ${activePreset.label}",
+                                subtitle = "${if (darkThemeEnabled) "Black Mode" else "White Mode"} · ${appearance.surfaceStyle.label} · $presetLabel",
                                 tag = "open_theme_settings_button",
                                 onClick = { subPage = ProfileSubPage.THEME }
                             )
@@ -574,10 +590,125 @@ fun ProfileScreen(
 
                 ProfileSubPage.THEME -> {
                     SubPageHeader(
-                        title = "Theme & Appearance",
+                        title = "Theme & Styles",
                         onBack = { subPage = ProfileSubPage.MAIN }
                     )
 
+                    // Live Theme & Bubble Preview Card
+                    NeonGlassCard(
+                        shape = RoundedCornerShape(24.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "Live Style Preview",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Surface(
+                                    shape = RoundedCornerShape(50),
+                                    color = MaterialTheme.colorScheme.primaryContainer
+                                ) {
+                                    Text(
+                                        text = "${appearance.surfaceStyle.label} · ${appearance.bubbleStyle.label}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                        fontWeight = FontWeight.SemiBold,
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                    )
+                                }
+                            }
+
+                            val isGlassBubble = appearance.bubbleStyle == ChatBubbleStyle.GLASS_OUTLINE
+                            val inShape = when (appearance.bubbleStyle) {
+                                ChatBubbleStyle.SOFT_PILL -> RoundedCornerShape(22.dp)
+                                ChatBubbleStyle.CRISP_MODERN -> RoundedCornerShape(10.dp, 10.dp, 10.dp, 4.dp)
+                                else -> RoundedCornerShape(18.dp, 18.dp, 18.dp, 6.dp)
+                            }
+                            val outShape = when (appearance.bubbleStyle) {
+                                ChatBubbleStyle.SOFT_PILL -> RoundedCornerShape(22.dp)
+                                ChatBubbleStyle.CRISP_MODERN -> RoundedCornerShape(10.dp, 10.dp, 4.dp, 10.dp)
+                                else -> RoundedCornerShape(18.dp, 18.dp, 6.dp, 18.dp)
+                            }
+                            val outBg = if (isGlassBubble) {
+                                MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.85f)
+                            } else {
+                                MaterialTheme.colorScheme.primary
+                            }
+                            val outFg = if (isGlassBubble) {
+                                MaterialTheme.colorScheme.onPrimaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.onPrimary
+                            }
+                            val tickColor = adaptiveReadTickColor(outBg, outFg, isGlassBubble)
+
+                            Surface(
+                                shape = RoundedCornerShape(18.dp),
+                                color = MaterialTheme.colorScheme.background.copy(alpha = 0.65f),
+                                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f)),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Column(
+                                    modifier = Modifier.padding(12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterStart) {
+                                        Surface(
+                                            shape = inShape,
+                                            color = MaterialTheme.colorScheme.surface.copy(alpha = if (isGlassBubble) 0.78f else 0.96f),
+                                            border = if (isGlassBubble) {
+                                                BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.65f))
+                                            } else null
+                                        ) {
+                                            Text(
+                                                text = "Hey! Love the new Chato look 🔥",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurface,
+                                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp)
+                                            )
+                                        }
+                                    }
+                                    Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
+                                        Surface(
+                                            shape = outShape,
+                                            color = outBg,
+                                            border = if (isGlassBubble) {
+                                                BorderStroke(1.2.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.75f))
+                                            } else null
+                                        ) {
+                                            Row(
+                                                modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
+                                                verticalAlignment = Alignment.Bottom,
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                            ) {
+                                                Text(
+                                                    text = "Clean & super readable ✨",
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = outFg
+                                                )
+                                                Text(
+                                                    text = "✓✓",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    fontWeight = FontWeight.Bold,
+                                                    color = tickColor
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Display Mode + Dynamic Material You
                     NeonGlassCard(
                         shape = RoundedCornerShape(22.dp),
                         modifier = Modifier.fillMaxWidth()
@@ -614,9 +745,202 @@ fun ProfileScreen(
                                     onClick = { onUpdateTheme(true, activeColorIndex.toLong()) }
                                 )
                             }
+
+                            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                                HorizontalDivider(
+                                    color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.45f)
+                                )
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Row(
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                        modifier = Modifier.weight(1f)
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Filled.AutoAwesome,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary
+                                        )
+                                        Column {
+                                            Text(
+                                                text = "Dynamic Material You",
+                                                style = MaterialTheme.typography.titleSmall,
+                                                fontWeight = FontWeight.SemiBold
+                                            )
+                                            Text(
+                                                text = "Match colors with your device wallpaper",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                    }
+                                    Switch(
+                                        checked = appearance.dynamicColor,
+                                        onCheckedChange = { onUpdateDynamicColor(it) },
+                                        modifier = Modifier.testTag("theme_dynamic_color_switch")
+                                    )
+                                }
+                            }
                         }
                     }
 
+                    // UI Surface Styles
+                    NeonGlassCard(
+                        shape = RoundedCornerShape(22.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(Icons.Filled.Layers, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+                                Text("UI Surface Style", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                            }
+                            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                                ChatgramSurfaceStyle.entries.chunked(2).forEach { pair ->
+                                    Row(
+                                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                        modifier = Modifier.fillMaxWidth()
+                                    ) {
+                                        pair.forEach { style ->
+                                            val selected = appearance.surfaceStyle == style
+                                            Surface(
+                                                onClick = { onUpdateSurfaceStyle(style) },
+                                                shape = RoundedCornerShape(16.dp),
+                                                color = if (selected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f)
+                                                else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                                                border = BorderStroke(
+                                                    width = if (selected) 1.75.dp else 1.dp,
+                                                    color = if (selected) MaterialTheme.colorScheme.primary
+                                                    else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
+                                                ),
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .testTag("surface_style_${style.index}")
+                                            ) {
+                                                Column(
+                                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp),
+                                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                                ) {
+                                                    Row(
+                                                        modifier = Modifier.fillMaxWidth(),
+                                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                                        verticalAlignment = Alignment.CenterVertically
+                                                    ) {
+                                                        Text(
+                                                            text = style.label,
+                                                            style = MaterialTheme.typography.titleSmall,
+                                                            fontWeight = if (selected) FontWeight.Bold else FontWeight.SemiBold,
+                                                            color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer
+                                                            else MaterialTheme.colorScheme.onSurface
+                                                        )
+                                                        if (selected) {
+                                                            Icon(
+                                                                imageVector = Icons.Filled.CheckCircle,
+                                                                contentDescription = "Selected",
+                                                                tint = MaterialTheme.colorScheme.primary,
+                                                                modifier = Modifier.size(16.dp)
+                                                            )
+                                                        }
+                                                    }
+                                                    Text(
+                                                        text = style.subtitle,
+                                                        style = MaterialTheme.typography.labelSmall,
+                                                        color = if (selected) MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.85f)
+                                                        else MaterialTheme.colorScheme.onSurfaceVariant
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Chat Bubble Styles
+                    NeonGlassCard(
+                        shape = RoundedCornerShape(22.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Icon(Icons.Filled.ChatBubble, contentDescription = null, tint = MaterialTheme.colorScheme.secondary)
+                                Text("Chat Bubble Style", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
+                            }
+                            Row(
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                ChatBubbleStyle.entries.forEach { bStyle ->
+                                    val selected = appearance.bubbleStyle == bStyle
+                                    val chipPreviewShape = when (bStyle) {
+                                        ChatBubbleStyle.CLASSIC_TAIL -> RoundedCornerShape(10.dp, 10.dp, 3.dp, 10.dp)
+                                        ChatBubbleStyle.SOFT_PILL -> RoundedCornerShape(50)
+                                        ChatBubbleStyle.CRISP_MODERN -> RoundedCornerShape(6.dp, 6.dp, 2.dp, 6.dp)
+                                        ChatBubbleStyle.GLASS_OUTLINE -> RoundedCornerShape(10.dp, 10.dp, 3.dp, 10.dp)
+                                    }
+                                    Surface(
+                                        onClick = { onUpdateBubbleStyle(bStyle) },
+                                        shape = RoundedCornerShape(14.dp),
+                                        color = if (selected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.72f)
+                                        else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                                        border = BorderStroke(
+                                            width = if (selected) 1.75.dp else 1.dp,
+                                            color = if (selected) MaterialTheme.colorScheme.primary
+                                            else MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.65f)
+                                        ),
+                                        modifier = Modifier
+                                            .weight(1f)
+                                            .testTag("bubble_style_${bStyle.index}")
+                                    ) {
+                                        Column(
+                                            modifier = Modifier.padding(horizontal = 6.dp, vertical = 10.dp),
+                                            horizontalAlignment = Alignment.CenterHorizontally,
+                                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Surface(
+                                                shape = chipPreviewShape,
+                                                color = if (bStyle == ChatBubbleStyle.GLASS_OUTLINE) {
+                                                    MaterialTheme.colorScheme.primary.copy(alpha = 0.2f)
+                                                } else {
+                                                    MaterialTheme.colorScheme.primary
+                                                },
+                                                border = if (bStyle == ChatBubbleStyle.GLASS_OUTLINE) {
+                                                    BorderStroke(1.2.dp, MaterialTheme.colorScheme.primary)
+                                                } else null,
+                                                modifier = Modifier
+                                                    .width(34.dp)
+                                                    .height(18.dp)
+                                            ) {}
+                                            Text(
+                                                text = bStyle.label,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                                maxLines = 1
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // 10 Chato Color Themes
                     NeonGlassCard(
                         shape = RoundedCornerShape(22.dp),
                         modifier = Modifier.fillMaxWidth()
@@ -627,10 +951,16 @@ fun ProfileScreen(
                         ) {
                             Text("Chato Color Theme", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
                             ChatgramThemePreset.entries.forEach { preset ->
-                                val selected = activeColorIndex == preset.index
-                                val swatchColor = if (darkThemeEnabled) preset.swatchDark else preset.swatchLight
+                                val selected = !appearance.dynamicColor && activeColorIndex == preset.index
+                                val primarySwatch = if (darkThemeEnabled) preset.swatchDark else preset.swatchLight
+                                val accentSwatch = if (darkThemeEnabled) preset.accentDark else preset.accentLight
                                 Surface(
-                                    onClick = { onUpdateTheme(darkThemeEnabled, preset.index.toLong()) },
+                                    onClick = {
+                                        if (appearance.dynamicColor) {
+                                            onUpdateDynamicColor(false)
+                                        }
+                                        onUpdateTheme(darkThemeEnabled, preset.index.toLong())
+                                    },
                                     shape = RoundedCornerShape(16.dp),
                                     color = if (selected) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.6f)
                                     else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
@@ -650,9 +980,9 @@ fun ProfileScreen(
                                         ) {
                                             Box(
                                                 modifier = Modifier
-                                                    .size(30.dp)
+                                                    .size(32.dp)
                                                     .clip(CircleShape)
-                                                    .background(swatchColor)
+                                                    .background(Brush.linearGradient(listOf(primarySwatch, accentSwatch)))
                                                     .border(1.dp, MaterialTheme.colorScheme.outline, CircleShape)
                                             )
                                             Text(

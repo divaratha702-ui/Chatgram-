@@ -152,11 +152,17 @@ test("Admin approval gate, blocking, pin/mute prefs, and email spoofing", async 
   await assertSucceeds(
     aliceDb.collection("users").doc(ALICE_UID).update({
       blockedUserIds: [CHARLIE_UID],
-      themeColorIndex: 1,
+      themeColorIndex: 9,
       appLockEnabled: true,
       biometricEnabled: true,
       appLockPinHash: "sha256_pin_hash",
       updatedAt: new Date(Date.now() - 500),
+    })
+  );
+  await assertFails(
+    aliceDb.collection("users").doc(ALICE_UID).update({
+      themeColorIndex: 10,
+      updatedAt: new Date(Date.now() - 400),
     })
   );
   await assertSucceeds(

@@ -61,6 +61,7 @@ import com.example.data.BroadcastAnnouncement
 import com.example.data.UiState
 import com.example.data.UserAccount
 import com.example.media.ChatgramBiometricHelper
+import com.example.ui.theme.ChatgramThemePreset
 
 @Composable
 fun AdminConsoleScreen(
@@ -102,6 +103,8 @@ fun AdminConsoleScreen(
         modifier = Modifier.fillMaxSize(),
         contentAlignment = Alignment.TopCenter
     ) {
+        ChatgramAuroraBackdrop()
+
         LazyColumn(
             modifier = Modifier
                 .widthIn(max = 720.dp)
@@ -134,10 +137,8 @@ fun AdminConsoleScreen(
 
             // Broadcast Announcements Card
             item {
-                Surface(
+                NeonGlassCard(
                     shape = RoundedCornerShape(22.dp),
-                    color = MaterialTheme.colorScheme.surface,
-                    tonalElevation = 2.dp,
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(
@@ -253,10 +254,8 @@ fun AdminConsoleScreen(
 
             // App Lock & Theme Controls inside Admin Console
             item {
-                Surface(
+                NeonGlassCard(
                     shape = RoundedCornerShape(22.dp),
-                    color = MaterialTheme.colorScheme.surface,
-                    tonalElevation = 2.dp,
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(
@@ -385,10 +384,23 @@ fun AdminConsoleScreen(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
+                            val activePresetName = ChatgramThemePreset.fromIndex(
+                                (userAccount?.themeColorIndex ?: 0L).toInt()
+                            ).label
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.weight(1f)
+                            ) {
                                 Icon(Icons.Filled.DarkMode, contentDescription = null, modifier = Modifier.size(18.dp))
                                 Spacer(modifier = Modifier.width(8.dp))
-                                Text("Royal Obsidian Dark Mode", style = MaterialTheme.typography.titleSmall)
+                                Column {
+                                    Text("Black / Dark Mode", style = MaterialTheme.typography.titleSmall)
+                                    Text(
+                                        text = "Active theme: $activePresetName",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
                             }
                             Switch(
                                 checked = userAccount?.darkThemeEnabled ?: true,
@@ -480,9 +492,9 @@ fun AdminConsoleScreen(
                     }
                     if (filtered.isEmpty()) {
                         item {
-                            Surface(
+                            NeonGlassCard(
                                 shape = RoundedCornerShape(18.dp),
-                                color = MaterialTheme.colorScheme.surface,
+                                highlightBorder = false,
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 Text(
@@ -546,10 +558,8 @@ private fun AccessRequestCard(
     onReject: () -> Unit,
     onDelete: () -> Unit
 ) {
-    Surface(
+    NeonGlassCard(
         shape = RoundedCornerShape(20.dp),
-        color = MaterialTheme.colorScheme.surface,
-        tonalElevation = 2.dp,
         modifier = Modifier.fillMaxWidth()
     ) {
         Column(
@@ -573,18 +583,20 @@ private fun AccessRequestCard(
                         color = MaterialTheme.colorScheme.primary
                     )
                 }
+                val (badgeBg, badgeFg) = when (req.status) {
+                    "approved" -> MaterialTheme.colorScheme.primaryContainer to MaterialTheme.colorScheme.onPrimaryContainer
+                    "rejected" -> MaterialTheme.colorScheme.errorContainer to MaterialTheme.colorScheme.onErrorContainer
+                    else -> MaterialTheme.colorScheme.secondaryContainer to MaterialTheme.colorScheme.onSecondaryContainer
+                }
                 Surface(
                     shape = RoundedCornerShape(12.dp),
-                    color = when (req.status) {
-                        "approved" -> MaterialTheme.colorScheme.primaryContainer
-                        "rejected" -> MaterialTheme.colorScheme.errorContainer
-                        else -> MaterialTheme.colorScheme.secondaryContainer
-                    }
+                    color = badgeBg
                 ) {
                     Text(
                         text = if (req.status == "rejected") "SUSPENDED" else req.status.uppercase(),
                         style = MaterialTheme.typography.labelSmall,
                         fontWeight = FontWeight.Bold,
+                        color = badgeFg,
                         modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp)
                     )
                 }

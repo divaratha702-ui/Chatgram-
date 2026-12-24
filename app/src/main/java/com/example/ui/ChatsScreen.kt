@@ -75,6 +75,7 @@ import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -172,13 +173,13 @@ fun ChatsScreen(
                                     )
                                 )
                             )
-                            .border(1.dp, Color.White.copy(alpha = 0.35f), CircleShape),
+                            .border(1.dp, MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.28f), CircleShape),
                         contentAlignment = Alignment.Center
                     ) {
                         Icon(
                             Icons.Filled.Add,
                             contentDescription = stringResource(R.string.new_chat),
-                            tint = Color.White,
+                            tint = MaterialTheme.colorScheme.onPrimary,
                             modifier = Modifier.size(28.dp)
                         )
                     }
@@ -256,7 +257,7 @@ fun ChatsScreen(
                                     BadgedBox(
                                         badge = {
                                             Badge(containerColor = MaterialTheme.colorScheme.error) {
-                                                Text("${announcements.size}", color = Color.White)
+                                                Text("${announcements.size}", color = MaterialTheme.colorScheme.onError)
                                             }
                                         }
                                     ) {
@@ -969,7 +970,18 @@ private fun ChatRoomCard(
     val presence = if (isDirectPeer && !isBlocked) formatInstagramPresence(peerProfile) else null
     var cardMenuExpanded by remember { mutableStateOf(false) }
 
-    val nowMs = remember(room.typingMap) { System.currentTimeMillis() }
+    var nowMs by remember(room.typingMap) { mutableLongStateOf(System.currentTimeMillis()) }
+    LaunchedEffect(room.typingMap, currentUserId) {
+        val hasRemoteTyper = room.typingMap.keys.any { it != currentUserId }
+        while (hasRemoteTyper) {
+            nowMs = System.currentTimeMillis()
+            val anyActive = room.typingMap.entries.any { (uid, raw) ->
+                uid != currentUserId && (nowMs - (raw.split("|").getOrNull(1)?.toLongOrNull() ?: 0L) <= 10_000L)
+            }
+            if (!anyActive) break
+            kotlinx.coroutines.delay(2000L)
+        }
+    }
     val someoneTyping = remember(room.typingMap, currentUserId, nowMs) {
         room.typingMap.entries.any { (uid, raw) ->
             uid != currentUserId && (nowMs - (raw.split("|").getOrNull(1)?.toLongOrNull() ?: 0L) <= 10_000L)
@@ -1149,7 +1161,9 @@ private fun ChatRoomCard(
                                 MessageTickState.READ_BLUE -> Triple(
                                     Icons.Filled.DoneAll,
                                     "Read",
-                                    Color(0xFF38BDF8)
+                                    com.example.ui.theme.adaptiveListReadTickColor(
+                                        com.example.ui.theme.LocalChatoAppearance.current.darkTheme
+                                    )
                                 )
                             }
                             Icon(

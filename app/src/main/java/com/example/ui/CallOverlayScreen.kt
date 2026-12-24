@@ -68,6 +68,7 @@ import com.example.data.CallSession
 import com.example.data.IceCandidateRecord
 import com.example.media.ChatgramMediaHelper
 import com.example.media.WebRtcCallManager
+import com.example.ui.theme.blendTowardsBase
 import kotlinx.coroutines.delay
 import org.webrtc.SurfaceViewRenderer
 
@@ -230,6 +231,10 @@ fun CallOverlayScreen(
 
     val showFullscreenVideo = isVideo && isActive && hasCameraPermission && webRtcManager != null
 
+    val callGradientTop = blendTowardsBase(MaterialTheme.colorScheme.primary, Color(0xFF07070F), 0.16f)
+    val callGradientMid = Color(0xFF07070F)
+    val callGradientBot = blendTowardsBase(MaterialTheme.colorScheme.tertiary, Color(0xFF07070F), 0.18f)
+
     if (showFullscreenVideo) {
         // Full-Screen Edge-to-Edge Video Call Layout
         Box(
@@ -253,7 +258,7 @@ fun CallOverlayScreen(
                         .fillMaxSize()
                         .background(
                             Brush.verticalGradient(
-                                listOf(Color(0xFF140929), Color(0xFF07070F), Color(0xFF1E0B38))
+                                listOf(callGradientTop, callGradientMid, callGradientBot)
                             )
                         ),
                     contentAlignment = Alignment.Center
@@ -266,7 +271,7 @@ fun CallOverlayScreen(
                         Text(
                             text = "Connecting video with $peerName…",
                             style = MaterialTheme.typography.titleMedium,
-                            color = Color(0xFFD8CCFF)
+                            color = Color.White.copy(alpha = 0.82f)
                         )
                     }
                 }
@@ -323,7 +328,7 @@ fun CallOverlayScreen(
                         Text(
                             text = statusLabel,
                             style = MaterialTheme.typography.bodyMedium,
-                            color = Color(0xFFD8CCFF)
+                            color = Color.White.copy(alpha = 0.8f)
                         )
                     }
                     Surface(
@@ -433,7 +438,7 @@ fun CallOverlayScreen(
                 .fillMaxSize()
                 .background(
                     Brush.verticalGradient(
-                        listOf(Color(0xFF140929), Color(0xFF07070F), Color(0xFF1E0B38))
+                        listOf(callGradientTop, callGradientMid, callGradientBot)
                     )
                 )
                 .safeDrawingPadding()
@@ -473,7 +478,7 @@ fun CallOverlayScreen(
                     Text(
                         text = statusLabel,
                         style = MaterialTheme.typography.titleMedium,
-                        color = Color(0xFFD8CCFF)
+                        color = Color.White.copy(alpha = 0.82f)
                     )
                 }
 
@@ -609,12 +614,12 @@ private fun CallControlChip(
                 Icon(
                     imageVector = icon,
                     contentDescription = label,
-                    tint = if (active) Color(0xFF140929) else Color.White,
+                    tint = if (active) Color(0xFF0B0D14) else Color.White,
                     modifier = Modifier.size(24.dp)
                 )
             }
         }
         Spacer(modifier = Modifier.height(6.dp))
-        Text(text = label, style = MaterialTheme.typography.labelSmall, color = Color(0xFFE5DEFF))
+        Text(text = label, style = MaterialTheme.typography.labelSmall, color = Color.White.copy(alpha = 0.88f))
     }
 }
