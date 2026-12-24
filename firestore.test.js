@@ -46,6 +46,7 @@ test("Unauthenticated user: denied across all collections", async () => {
   await assertFails(unauthDb.collection("users").doc(ALICE_UID).get());
   await assertFails(unauthDb.collection("access_requests").get());
   await assertFails(unauthDb.collection("handles").doc("alice").get());
+  await assertFails(unauthDb.collection("profiles").doc(ALICE_UID).get());
   await assertFails(unauthDb.collection("chats").where("participantIds", "array-contains", ALICE_UID).get());
   await assertFails(unauthDb.collection("calls").where("participantIds", "array-contains", ALICE_UID).get());
   await assertFails(
@@ -201,6 +202,40 @@ test("Public @id handle, profile photo, and online/last-seen presence", async ()
 
   await assertSucceeds(bobDb.collection("handles").doc("alice_dev").get());
   await assertFails(bobDb.collection("handles").get());
+
+  // UID-indexed live public profile (survives handle renames)
+  await assertSucceeds(
+    aliceDb.collection("profiles").doc(ALICE_UID).set({
+      userId: ALICE_UID,
+      handle: "alice_dev",
+      displayName: "Alice",
+      bio: "Royal Chatgram",
+      statusText: "Active",
+      avatarEmoji: "👑",
+      avatarImageBase64: "dGVzdF9waG90bw==",
+      accentIndex: 0,
+      presenceStatus: "online",
+      lastActiveAt: past,
+      createdAt: past,
+      updatedAt: past,
+    })
+  );
+  await assertSucceeds(
+    aliceDb.collection("profiles").doc(ALICE_UID).update({
+      handle: "alice_royal",
+      displayName: "Alice Royal",
+      avatarImageBase64: "bmV3X3Bob3Rv",
+      updatedAt: new Date(Date.now() - 1000),
+    })
+  );
+  await assertSucceeds(bobDb.collection("profiles").doc(ALICE_UID).get());
+  await assertFails(bobDb.collection("profiles").get());
+  await assertFails(
+    bobDb.collection("profiles").doc(ALICE_UID).update({
+      displayName: "Hacked",
+      updatedAt: new Date(Date.now() - 500),
+    })
+  );
 });
 
 test("Chats, media/voice/forward messages, typing, read receipts, group tools, and moments", async () => {

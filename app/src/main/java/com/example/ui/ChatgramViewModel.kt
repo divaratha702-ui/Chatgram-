@@ -20,6 +20,7 @@ import com.example.data.PublicProfile
 import com.example.data.UiState
 import com.example.data.UserAccount
 import com.example.media.ChatgramMediaHelper
+import com.example.media.ChatgramNotificationCoordinator
 import com.google.firebase.Timestamp
 import com.google.firebase.firestore.FirebaseFirestoreException
 import kotlinx.coroutines.CancellationException
@@ -55,7 +56,8 @@ data class UploadProgressState(
 @OptIn(ExperimentalCoroutinesApi::class)
 class ChatgramViewModel(
     private val repository: ChatgramRepository,
-    val currentUserId: String
+    val currentUserId: String,
+    private val appContext: Context? = null
 ) : ViewModel() {
 
     private val _events = MutableSharedFlow<String>(extraBufferCapacity = 8)
@@ -95,9 +97,8 @@ class ChatgramViewModel(
 
     val publicProfile: StateFlow<PublicProfile?> = userAccount
         .flatMapLatest { account ->
-            val handle = account?.handle.orEmpty()
-            if (handle.isBlank()) flowOf(null)
-            else repository.observePublicProfile(handle)
+            if (account == null) flowOf(null)
+            else repository.observePeerProfile(currentUserId, account.handle)
         }
         .catch { error ->
             unwrapFirestoreOrRethrow(error, "observePublicProfile")
@@ -165,43 +166,89 @@ class ChatgramViewModel(
             initialValue = UiState.Loading
         )
 
-    val chatPeerProfiles: StateFlow<Map<String, PublicProfile>> = chatsState
-        .map { state ->
-            val rooms = (state as? UiState.Success)?.data.orEmpty()
-            rooms.asSequence()
-                .filter { it.roomType == "direct" && it.participantIds.size == 2 }
-                .mapNotNull { room ->
-                    val peerId = room.participantIds.firstOrNull { it != currentUserId }
-                    peerId?.let { room.participantHandles[it] }
+    val callHistoryState: StateFlow<UiState<List<CallSession>>> = userAccount
+        .flatMapLatest { account ->
+            if (account?.approvalStatus == "approved") {
+                repository.observeCalls(currentUserId)
+                    .map<List<CallSession>, UiState<List<CallSession>>> { UiState.Success(it) }
+                    .catch { error ->
+                        val root = unwrapFirestoreOrRethrow(error, "observeCallHistory")
+                        emit(UiState.Error(root.message ?: "Failed to load call history"))
+                    }
+            } else {
+                flowOf(UiState.Success(emptyList()))
+            }
+        }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
+            initialValue = UiState.Loading
+        )
+
+    val chatPeerProfiles: StateFlow<Map<String, PublicProfile>> = combine(
+        chatsState,
+        callHistoryState
+    ) { chatsUi, callsUi ->
+        val peerHandlesById = linkedMapOf<String, String>()
+        val rooms = (chatsUi as? UiState.Success)?.data.orEmpty()
+        rooms.forEach { room ->
+            room.participantIds
+                .filter { it.isNotBlank() && it != currentUserId }
+                .forEach { peerId ->
+                    val handle = room.participantHandles[peerId]
                         ?.trim()
                         ?.removePrefix("@")
                         ?.lowercase()
-                        ?.takeIf { it.length >= 3 }
+                        .orEmpty()
+                    val existing = peerHandlesById[peerId].orEmpty()
+                    if (handle.length >= 3 && existing.isBlank()) {
+                        peerHandlesById[peerId] = handle
+                    } else if (peerId !in peerHandlesById) {
+                        peerHandlesById[peerId] = existing
+                    }
                 }
-                .distinct()
-                .sorted()
-                .toList()
         }
+        val calls = (callsUi as? UiState.Success)?.data.orEmpty()
+        calls.forEach { call ->
+            val isOutgoing = call.callerId == currentUserId
+            val peerId = if (isOutgoing) call.calleeId else call.callerId
+            if (peerId.isNotBlank() && peerId != currentUserId) {
+                val handle = if (!isOutgoing) {
+                    call.callerHandle.trim().removePrefix("@").lowercase()
+                } else ""
+                val existing = peerHandlesById[peerId].orEmpty()
+                if (handle.length >= 3 && existing.isBlank()) {
+                    peerHandlesById[peerId] = handle
+                } else if (peerId !in peerHandlesById) {
+                    peerHandlesById[peerId] = existing
+                }
+            }
+        }
+        peerHandlesById.entries
+            .sortedBy { it.key }
+            .map { it.key to it.value }
+    }
         .distinctUntilChanged()
-        .flatMapLatest { handles ->
-            if (handles.isEmpty()) {
+        .flatMapLatest { peerPairs ->
+            if (peerPairs.isEmpty()) {
                 flowOf(emptyMap())
             } else {
                 combine(
-                    handles.map { handle ->
-                        repository.observePublicProfile(handle)
+                    peerPairs.map { (peerId, fallbackHandle) ->
+                        repository.observePeerProfile(peerId, fallbackHandle)
                             .catch { error ->
-                                unwrapFirestoreOrRethrow(error, "observeChatPeerProfile_$handle")
+                                unwrapFirestoreOrRethrow(error, "observeChatPeerProfile_$peerId")
                                 emit(null)
                             }
                     }
                 ) { profiles ->
                     buildMap {
                         profiles.forEachIndexed { idx, profile ->
-                            val reqHandle = handles[idx]
+                            val (peerId, reqHandle) = peerPairs[idx]
                             if (profile != null) {
+                                put(peerId, profile)
                                 if (profile.userId.isNotBlank()) put(profile.userId, profile)
-                                put(reqHandle, profile)
+                                if (reqHandle.length >= 3) put(reqHandle, profile)
                                 if (profile.handle.isNotBlank()) put(profile.handle.lowercase(), profile)
                             }
                         }
@@ -223,25 +270,6 @@ class ChatgramViewModel(
                     .catch { error ->
                         val root = unwrapFirestoreOrRethrow(error, "observeMoments")
                         emit(UiState.Error(root.message ?: "Failed to load moments"))
-                    }
-            } else {
-                flowOf(UiState.Success(emptyList()))
-            }
-        }
-        .stateIn(
-            scope = viewModelScope,
-            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MILLIS),
-            initialValue = UiState.Loading
-        )
-
-    val callHistoryState: StateFlow<UiState<List<CallSession>>> = userAccount
-        .flatMapLatest { account ->
-            if (account?.approvalStatus == "approved") {
-                repository.observeCalls(currentUserId)
-                    .map<List<CallSession>, UiState<List<CallSession>>> { UiState.Success(it) }
-                    .catch { error ->
-                        val root = unwrapFirestoreOrRethrow(error, "observeCallHistory")
-                        emit(UiState.Error(root.message ?: "Failed to load call history"))
                     }
             } else {
                 flowOf(UiState.Success(emptyList()))
@@ -322,8 +350,8 @@ class ChatgramViewModel(
             } else {
                 val otherId = room.participantIds.firstOrNull { it != currentUserId }
                 val peerHandle = otherId?.let { room.participantHandles[it] }.orEmpty()
-                if (peerHandle.isBlank()) flowOf(null)
-                else repository.observePublicProfile(peerHandle)
+                if (otherId.isNullOrBlank()) flowOf(null)
+                else repository.observePeerProfile(otherId, peerHandle)
             }
         }
         .catch { error ->
@@ -396,6 +424,11 @@ class ChatgramViewModel(
                 }
         }
         viewModelScope.launch {
+            chatPeerProfiles.collect { profiles ->
+                ChatgramNotificationCoordinator.updatePeerProfiles(profiles)
+            }
+        }
+        viewModelScope.launch {
             chatsState.collect { state ->
                 val rooms = (state as? UiState.Success)?.data ?: return@collect
                 rooms.forEach { room ->
@@ -410,6 +443,41 @@ class ChatgramViewModel(
                     ) {
                         repository.markChatAsDelivered(room.id)
                     }
+                }
+                val ctx = appContext
+                if (ctx != null && userAccount.value?.approvalStatus == "approved") {
+                    ChatgramNotificationCoordinator.processChatsSnapshot(
+                        context = ctx,
+                        uid = currentUserId,
+                        rooms = rooms,
+                        peerProfilesOverride = chatPeerProfiles.value
+                    )
+                }
+            }
+        }
+        viewModelScope.launch {
+            callHistoryState.collect { state ->
+                val calls = (state as? UiState.Success)?.data ?: return@collect
+                val ctx = appContext
+                if (ctx != null && userAccount.value?.approvalStatus == "approved") {
+                    ChatgramNotificationCoordinator.processCallsSnapshot(
+                        context = ctx,
+                        uid = currentUserId,
+                        calls = calls
+                    )
+                }
+            }
+        }
+        viewModelScope.launch {
+            announcementsState.collect { state ->
+                val items = (state as? UiState.Success)?.data ?: return@collect
+                val ctx = appContext
+                if (ctx != null && userAccount.value?.approvalStatus == "approved") {
+                    ChatgramNotificationCoordinator.processAnnouncementsSnapshot(
+                        context = ctx,
+                        uid = currentUserId,
+                        items = items
+                    )
                 }
             }
         }
@@ -550,17 +618,26 @@ class ChatgramViewModel(
         }
     }
 
-    fun loadRequesterProfiles(handles: List<String>) {
-        val cleanHandles = handles
-            .map { it.trim().removePrefix("@").lowercase() }
-            .filter { it.length >= 3 && it !in _requesterProfiles.value }
+    fun loadRequesterProfiles(requests: List<Pair<String, String>>) {
+        val pendingPairs = requests
+            .map { (uid, handle) -> uid.trim() to handle.trim().removePrefix("@").lowercase() }
+            .filter { (uid, handle) ->
+                (uid.isNotBlank() && uid !in _requesterProfiles.value) ||
+                    (handle.length >= 3 && handle !in _requesterProfiles.value)
+            }
             .distinct()
-        if (cleanHandles.isEmpty()) return
+        if (pendingPairs.isEmpty()) return
         viewModelScope.launch {
-            cleanHandles.forEach { handle ->
-                repository.lookupHandle(handle).onSuccess { profile ->
+            pendingPairs.forEach { (uid, handle) ->
+                repository.lookupPeerProfile(uid, handle).onSuccess { profile ->
                     if (profile != null) {
-                        _requesterProfiles.value = _requesterProfiles.value + (profile.userId to profile) + (handle to profile)
+                        val updates = buildMap {
+                            if (uid.isNotBlank()) put(uid, profile)
+                            if (profile.userId.isNotBlank()) put(profile.userId, profile)
+                            if (handle.length >= 3) put(handle, profile)
+                            if (profile.handle.isNotBlank()) put(profile.handle.lowercase(), profile)
+                        }
+                        _requesterProfiles.value = _requesterProfiles.value + updates
                     }
                 }
             }
@@ -1015,7 +1092,11 @@ class ChatgramViewModel(
                 )
             }
             res.onSuccess {
-                _events.tryEmit("Forwarded to ${resolveChatTitle(targetRoom, currentUserId)}")
+                val peerId = if (targetRoom.roomType == "direct" && targetRoom.participantIds.size == 2) {
+                    targetRoom.participantIds.firstOrNull { it != currentUserId }
+                } else null
+                val peerProfile = peerId?.let { chatPeerProfiles.value[it] }
+                _events.tryEmit("Forwarded to ${resolveChatTitle(targetRoom, currentUserId, peerProfile)}")
             }.onFailure {
                 _events.tryEmit(it.localizedMessage ?: "Could not forward message")
             }
@@ -1156,7 +1237,8 @@ class ChatgramViewModel(
     fun startCall(room: ChatRoom, callType: String) {
         val caller = userAccount.value ?: return
         val calleeId = room.participantIds.firstOrNull { it != currentUserId } ?: return
-        val calleeName = room.participantNames[calleeId] ?: resolveChatTitle(room, currentUserId)
+        val peerProfile = chatPeerProfiles.value[calleeId]
+        val calleeName = resolveChatTitle(room, currentUserId, peerProfile)
         viewModelScope.launch {
             _isBusy.value = true
             repository.startCallSession(room, caller, calleeId, calleeName, callType)

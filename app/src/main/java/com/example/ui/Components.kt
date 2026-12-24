@@ -2055,6 +2055,7 @@ fun MomentViewerDialog(
 fun ForwardMessageSheet(
     currentUserId: String,
     chats: List<ChatRoom>,
+    peerProfiles: Map<String, PublicProfile> = emptyMap(),
     onDismiss: () -> Unit,
     onForwardToChat: (ChatRoom) -> Unit
 ) {
@@ -2076,6 +2077,12 @@ fun ForwardMessageSheet(
                     modifier = Modifier.heightIn(max = 360.dp)
                 ) {
                     items(chats, key = { it.id }) { target ->
+                        val peerId = if (target.roomType == "direct" && target.participantIds.size == 2) {
+                            target.participantIds.firstOrNull { it != currentUserId }
+                        } else null
+                        val peerHandle = peerId?.let { target.participantHandles[it] }.orEmpty()
+                        val peerProfile = peerId?.let { peerProfiles[it] }
+                            ?: peerHandle.takeIf { it.isNotBlank() }?.let { peerProfiles[it.lowercase()] }
                         Surface(
                             onClick = { onForwardToChat(target) },
                             shape = RoundedCornerShape(16.dp),
@@ -2087,13 +2094,14 @@ fun ForwardMessageSheet(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text(
-                                    text = if (target.roomType == "group") "👥" else "💬",
+                                    text = if (target.roomType == "group") "👥"
+                                    else peerProfile?.avatarEmoji?.ifBlank { null } ?: "💬",
                                     fontSize = 20.sp
                                 )
                                 Spacer(modifier = Modifier.width(12.dp))
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(
-                                        text = resolveChatTitle(target, currentUserId),
+                                        text = resolveChatTitle(target, currentUserId, peerProfile),
                                         style = MaterialTheme.typography.titleSmall,
                                         fontWeight = FontWeight.SemiBold
                                     )
@@ -2120,6 +2128,7 @@ fun ForwardMessageSheet(
 fun GroupMembersSheet(
     room: ChatRoom,
     currentUserId: String,
+    peerProfiles: Map<String, PublicProfile> = emptyMap(),
     isBusy: Boolean,
     onDismiss: () -> Unit,
     onAddMember: (String) -> Unit,
@@ -2180,8 +2189,13 @@ fun GroupMembersSheet(
                 modifier = Modifier.heightIn(max = 300.dp)
             ) {
                 items(room.participantIds, key = { it }) { uid ->
-                    val name = room.participantNames[uid] ?: "Member"
-                    val handle = room.participantHandles[uid].orEmpty()
+                    val fallbackHandle = room.participantHandles[uid].orEmpty()
+                    val profile = peerProfiles[uid]
+                        ?: fallbackHandle.takeIf { it.isNotBlank() }?.let { peerProfiles[it.lowercase()] }
+                    val name = profile?.displayName?.ifBlank { null }
+                        ?: room.participantNames[uid]
+                        ?: "Member"
+                    val handle = profile?.handle?.ifBlank { null } ?: fallbackHandle
                     Surface(
                         shape = RoundedCornerShape(14.dp),
                         color = MaterialTheme.colorScheme.surfaceVariant,

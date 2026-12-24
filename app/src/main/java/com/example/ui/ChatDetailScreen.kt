@@ -137,6 +137,7 @@ fun ChatDetailScreen(
     currentUserId: String,
     room: ChatRoom?,
     peerProfile: PublicProfile?,
+    peerProfiles: Map<String, PublicProfile> = emptyMap(),
     chatPref: ChatPreference?,
     wallpaperState: ActiveChatWallpaperState,
     isPeerBlocked: Boolean,
@@ -428,7 +429,7 @@ fun ChatDetailScreen(
         }
     }
 
-    val title = room?.let { resolveChatTitle(it, currentUserId) } ?: "Chat"
+    val title = room?.let { resolveChatTitle(it, currentUserId, peerProfile) } ?: "Chat"
     val timerSuffix = when (room?.disappearingHours) {
         24L -> " · ⏱ 24h"
         168L -> " · ⏱ 7d"
@@ -474,7 +475,9 @@ fun ChatDetailScreen(
                             msg.messageType == "poll" -> "[Poll] ${msg.text}"
                             else -> msg.text
                         }
-                        sb.appendLine("[$dateStr] ${msg.senderName}: $body")
+                        val liveSender = peerProfiles[msg.senderId]?.displayName?.ifBlank { null }
+                            ?: if (isDirectPeer && msg.senderId != currentUserId) peerProfile?.displayName?.ifBlank { null } else null
+                        sb.appendLine("[$dateStr] ${liveSender ?: msg.senderName}: $body")
                     }
                     val dir = File(context.cacheDir, "exports").apply { mkdirs() }
                     val file = File(dir, "chato_${targetRoom.id}.txt")
@@ -977,6 +980,11 @@ fun ChatDetailScreen(
                                                 else -> MessageTickState.SENT_SINGLE
                                             }
 
+                                            val msgSenderProfile = if (room?.roomType == "group") {
+                                                peerProfiles[msg.senderId]
+                                                    ?: room.participantHandles[msg.senderId]?.lowercase()?.let { peerProfiles[it] }
+                                            } else peerProfile
+
                                             MessageBubbleItem(
                                                 message = msg,
                                                 currentUserId = currentUserId,
@@ -985,6 +993,7 @@ fun ChatDetailScreen(
                                                 tickState = tickState,
                                                 isPlayingVoice = playingVoiceId == msg.id,
                                                 showActions = showActions,
+                                                senderProfile = msgSenderProfile,
                                                 onSelectToggle = {
                                                     selectedMessageId = if (showActions) null else msg.id
                                                 },
@@ -1773,7 +1782,7 @@ fun ChatDetailScreen(
         AlertDialog(
             onDismissRequest = { confirmDeleteChat = false },
             title = { Text("Delete This Chat?") },
-            text = { Text("This removes '${resolveChatTitle(room, currentUserId)}' and its messages.") },
+            text = { Text("This removes '${resolveChatTitle(room, currentUserId, peerProfile)}' and its messages.") },
             confirmButton = {
                 Button(
                     onClick = {

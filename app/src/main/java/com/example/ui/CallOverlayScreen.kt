@@ -66,6 +66,7 @@ import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.data.CallSession
 import com.example.data.IceCandidateRecord
+import com.example.data.PublicProfile
 import com.example.media.ChatgramMediaHelper
 import com.example.media.WebRtcCallManager
 import com.example.ui.theme.blendTowardsBase
@@ -83,6 +84,7 @@ fun CallOverlayScreen(
     callSession: CallSession,
     currentUserId: String,
     iceCandidates: List<IceCandidateRecord>,
+    peerProfiles: Map<String, PublicProfile> = emptyMap(),
     onAnswerCall: (CallSession) -> Unit,
     onSaveOffer: (String, String) -> Unit,
     onSaveAnswer: (String, String) -> Unit,
@@ -97,7 +99,11 @@ fun CallOverlayScreen(
     val isIncomingRinging = callSession.status == "ringing" && callSession.calleeId == currentUserId
     val isActive = callSession.status == "active"
     val isVideo = callSession.callType == "video"
-    val peerName = if (isCaller) callSession.calleeName else callSession.callerName
+    val peerId = if (isCaller) callSession.calleeId else callSession.callerId
+    val peerProfile = peerProfiles[peerId]
+        ?: if (!isCaller && callSession.callerHandle.isNotBlank()) peerProfiles[callSession.callerHandle.lowercase()] else null
+    val peerName = peerProfile?.displayName?.ifBlank { null }
+        ?: if (isCaller) callSession.calleeName else callSession.callerName
 
     var micMuted by remember(callSession.id) { mutableStateOf(false) }
     var cameraOff by remember(callSession.id) { mutableStateOf(false) }

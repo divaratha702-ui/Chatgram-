@@ -367,6 +367,40 @@ service cloud.firestore {
       allow delete: if isSignedIn() && isValidHandle(handle) && existing().userId == request.auth.uid;
     }
 
+    // 5b. Public Profile Cards by UID (survives @id handle renames)
+    match /profiles/{userId} {
+      allow get: if isSignedIn() && isValidId(userId);
+      allow list: if false;
+
+      allow create: if isSignedIn() &&
+                       isValidId(userId) &&
+                       request.auth.uid == userId &&
+                       isValidPublicProfile(incoming()) &&
+                       incoming().userId == request.auth.uid &&
+                       incoming().keys().hasAll([
+                         'userId', 'handle', 'displayName', 'avatarEmoji', 'accentIndex',
+                         'presenceStatus', 'lastActiveAt', 'createdAt', 'updatedAt'
+                       ]) &&
+                       incoming().keys().hasOnly([
+                         'userId', 'handle', 'displayName', 'bio', 'statusText',
+                         'avatarEmoji', 'avatarImageBase64', 'accentIndex', 'presenceStatus',
+                         'accountPrivacy', 'lastActiveAt', 'createdAt', 'updatedAt'
+                       ]);
+
+      allow update: if isSignedIn() &&
+                       isValidId(userId) &&
+                       isValidPublicProfile(incoming()) &&
+                       existing().userId == request.auth.uid &&
+                       incoming().userId == existing().userId &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().diff(existing()).affectedKeys().hasOnly([
+                         'handle', 'displayName', 'bio', 'statusText', 'avatarEmoji', 'avatarImageBase64',
+                         'accentIndex', 'presenceStatus', 'accountPrivacy', 'lastActiveAt', 'updatedAt'
+                       ]);
+
+      allow delete: if isSignedIn() && isValidId(userId) && existing().userId == request.auth.uid;
+    }
+
     // 6. Chat Rooms & Messages
     match /chats/{chatId} {
       allow get: if isSignedIn() &&

@@ -255,6 +255,10 @@
       "schema": { "$ref": "#/entities/PublicProfile" },
       "description": "Public @id lookup card with optional photo and online/last-seen presence."
     },
+    "/profiles/{userId}": {
+      "schema": { "$ref": "#/entities/PublicProfile" },
+      "description": "Live public profile card keyed by UID so remote peers see updated name, photo, and @id handle."
+    },
     "/chats/{chatId}": {
       "schema": { "$ref": "#/entities/ChatRoom" },
       "description": "Direct and group chat rooms scoped to participantIds."

@@ -17,8 +17,10 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.tasks.await
 import kotlinx.coroutines.withContext
@@ -99,26 +101,61 @@ class ChatgramRepository(
                 }
 
                 val handle = existing.handle.ifBlank { "user_${uid.lowercase().take(8)}" }
+                val cleanDisplayName = existing.displayName.ifBlank { rawName }
+                val cleanPrivacy = existing.accountPrivacy.ifBlank { "public" }
                 val handleRef = db.collection("handles").document(handle)
                 val handleSnap = handleRef.get().await()
+                val existingPublic = if (handleSnap.exists()) {
+                    handleSnap.toObject(PublicProfile::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                } else null
                 if (!handleSnap.exists()) {
                     handleRef.set(
                         buildPublicProfilePayload(
                             userId = uid,
                             handle = handle,
-                            displayName = existing.displayName.ifBlank { rawName },
+                            displayName = cleanDisplayName,
                             bio = "Hey there! I'm on Chato.",
                             statusText = "Available",
                             avatarEmoji = if (isAdmin) "👑" else "💬",
                             accentIndex = 0L,
                             presenceStatus = "online",
-                            accountPrivacy = existing.accountPrivacy.ifBlank { "public" }
+                            accountPrivacy = cleanPrivacy
                         )
                     ).await()
                 } else {
                     handleRef.update(
                         mapOf(
                             "presenceStatus" to "online",
+                            "lastActiveAt" to FieldValue.serverTimestamp(),
+                            "updatedAt" to FieldValue.serverTimestamp()
+                        )
+                    ).await()
+                }
+
+                val profileDocRef = db.collection("profiles").document(uid)
+                val profileDocSnap = profileDocRef.get().await()
+                if (!profileDocSnap.exists()) {
+                    profileDocRef.set(
+                        buildPublicProfilePayload(
+                            userId = uid,
+                            handle = handle,
+                            displayName = existingPublic?.displayName?.ifBlank { null } ?: cleanDisplayName,
+                            bio = existingPublic?.bio?.ifBlank { null } ?: "Hey there! I'm on Chato.",
+                            statusText = existingPublic?.statusText?.ifBlank { null } ?: "Available",
+                            avatarEmoji = existingPublic?.avatarEmoji?.ifBlank { null } ?: if (isAdmin) "👑" else "💬",
+                            avatarImageBase64 = existingPublic?.avatarImageBase64.orEmpty(),
+                            accentIndex = existingPublic?.accentIndex ?: 0L,
+                            presenceStatus = "online",
+                            accountPrivacy = cleanPrivacy
+                        )
+                    ).await()
+                } else {
+                    profileDocRef.update(
+                        mapOf(
+                            "handle" to handle,
+                            "displayName" to cleanDisplayName,
+                            "presenceStatus" to "online",
+                            "accountPrivacy" to cleanPrivacy,
                             "lastActiveAt" to FieldValue.serverTimestamp(),
                             "updatedAt" to FieldValue.serverTimestamp()
                         )
@@ -205,6 +242,7 @@ class ChatgramRepository(
                     accountPrivacy = "public"
                 )
                 db.collection("handles").document(chosenHandle).set(profilePayload).await()
+                db.collection("profiles").document(uid).set(profilePayload).await()
 
                 if (isAdmin) {
                     ensureSavedNotesChat(uid, rawName, chosenHandle)
@@ -298,6 +336,32 @@ class ChatgramRepository(
                 )
             ).await()
 
+            val profileDocRef = db.collection("profiles").document(uid)
+            if (profileDocRef.get().await().exists()) {
+                profileDocRef.update(
+                    mapOf(
+                        "handle" to newHandle,
+                        "displayName" to cleanName,
+                        "presenceStatus" to "online",
+                        "lastActiveAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            } else {
+                profileDocRef.set(
+                    buildPublicProfilePayload(
+                        userId = uid,
+                        handle = newHandle,
+                        displayName = cleanName,
+                        bio = "Hey there! I'm on Chato.",
+                        statusText = "Active on Chato",
+                        avatarEmoji = "💬",
+                        accentIndex = 0L,
+                        presenceStatus = "online"
+                    )
+                ).await()
+            }
+
             val reqRef = db.collection("access_requests").document(uid)
             if (reqRef.get().await().exists()) {
                 reqRef.update(
@@ -335,23 +399,35 @@ class ChatgramRepository(
 
     suspend fun updatePresence(handle: String, online: Boolean) {
         val uid = auth.currentUser?.uid ?: return
-        if (handle.isBlank() || uid.isBlank()) return
-        val docRef = db.collection("handles").document(handle)
+        if (uid.isBlank()) return
+        val presencePayload = mapOf(
+            "presenceStatus" to if (online) "online" else "offline",
+            "lastActiveAt" to FieldValue.serverTimestamp(),
+            "updatedAt" to FieldValue.serverTimestamp()
+        )
+        if (handle.isNotBlank()) {
+            val docRef = db.collection("handles").document(handle)
+            try {
+                val snap = docRef.get().await()
+                if (snap.exists() && snap.getString("userId") == uid) {
+                    docRef.update(presencePayload).await()
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                handleFirestoreError(e, OperationType.UPDATE, docRef.path)
+            }
+        }
+        val profileRef = db.collection("profiles").document(uid)
         try {
-            val snap = docRef.get().await()
+            val snap = profileRef.get().await()
             if (snap.exists() && snap.getString("userId") == uid) {
-                docRef.update(
-                    mapOf(
-                        "presenceStatus" to if (online) "online" else "offline",
-                        "lastActiveAt" to FieldValue.serverTimestamp(),
-                        "updatedAt" to FieldValue.serverTimestamp()
-                    )
-                ).await()
+                profileRef.update(presencePayload).await()
             }
         } catch (e: CancellationException) {
             throw e
-        } catch (e: Exception) {
-            handleFirestoreError(e, OperationType.UPDATE, docRef.path)
+        } catch (_: Exception) {
+            // Best-effort mirror presence update
         }
     }
 
@@ -485,6 +561,91 @@ class ChatgramRepository(
                     throw error
                 }
         )
+    }
+
+    fun observeUserProfileById(userId: String): Flow<PublicProfile?> = flow {
+        val uid = requireUserId()
+        val cleanId = userId.trim()
+        if (cleanId.isBlank() || !cleanId.matches(Regex("^[a-zA-Z0-9_\\-]{1,128}$"))) {
+            emit(null)
+            return@flow
+        }
+        val path = "profiles/$cleanId"
+        emitAll(
+            db.collection("profiles").document(cleanId)
+                .snapshots()
+                .map { snapshot ->
+                    if (snapshot.exists()) {
+                        snapshot.toObject(
+                            PublicProfile::class.java,
+                            DocumentSnapshot.ServerTimestampBehavior.ESTIMATE
+                        )
+                    } else null
+                }
+                .catch { error ->
+                    val firestoreError = generateSequence(error) { it.cause }
+                        .filterIsInstance<FirebaseFirestoreException>()
+                        .firstOrNull()
+                    if (firestoreError == null && error is CancellationException) throw error
+                    val exceptionToLog = firestoreError ?: (error as? Exception)
+                    if (exceptionToLog != null && auth.currentUser?.uid == uid) {
+                        handleFirestoreError(exceptionToLog, OperationType.GET, path)
+                    }
+                    emit(null)
+                }
+        )
+    }
+
+    fun observePeerProfile(userId: String, fallbackHandle: String = ""): Flow<PublicProfile?> {
+        val cleanHandle = sanitizeHandleOrEmpty(fallbackHandle)
+        val byUidFlow = if (userId.isNotBlank()) observeUserProfileById(userId) else flowOf(null)
+        val byHandleFlow = if (cleanHandle.length >= 3) {
+            observePublicProfile(cleanHandle).catch { emit(null) }
+        } else {
+            flowOf(null)
+        }
+        return combine(byUidFlow, byHandleFlow) { byUid, byHandle ->
+            pickLatestPublicProfile(byUid, byHandle)
+        }
+    }
+
+    suspend fun lookupPeerProfile(userId: String, fallbackHandle: String = ""): Result<PublicProfile?> {
+        return try {
+            requireUserId()
+            var byUid: PublicProfile? = null
+            if (userId.isNotBlank() && userId.matches(Regex("^[a-zA-Z0-9_\\-]{1,128}$"))) {
+                val snap = db.collection("profiles").document(userId).get().await()
+                if (snap.exists()) {
+                    byUid = snap.toObject(PublicProfile::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                }
+            }
+            var byHandle: PublicProfile? = null
+            val cleanHandle = sanitizeHandleOrEmpty(fallbackHandle)
+            if (cleanHandle.length >= 3) {
+                val snap = db.collection("handles").document(cleanHandle).get().await()
+                if (snap.exists()) {
+                    byHandle = snap.toObject(PublicProfile::class.java, DocumentSnapshot.ServerTimestampBehavior.ESTIMATE)
+                }
+            }
+            Result.success(pickLatestPublicProfile(byUid, byHandle))
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
+    private fun pickLatestPublicProfile(primary: PublicProfile?, secondary: PublicProfile?): PublicProfile? {
+        if (primary == null) return secondary
+        if (secondary == null) return primary
+        val primaryMs = primary.updatedAt?.toDate()?.time ?: 0L
+        val secondaryMs = secondary.updatedAt?.toDate()?.time ?: 0L
+        return if (secondaryMs > primaryMs) secondary else primary
+    }
+
+    private fun sanitizeHandleOrEmpty(rawHandle: String): String {
+        val clean = rawHandle.trim().removePrefix("@").lowercase()
+        return if (clean.matches(Regex("^[a-z0-9_]{3,24}$"))) clean else ""
     }
 
     suspend fun lookupHandle(rawHandle: String): Result<PublicProfile?> {
@@ -718,6 +879,16 @@ class ChatgramRepository(
                     ).await()
                 }
             }
+            val profileRef = db.collection("profiles").document(uid)
+            val profileSnap = profileRef.get().await()
+            if (profileSnap.exists() && profileSnap.getString("userId") == uid) {
+                profileRef.update(
+                    mapOf(
+                        "accountPrivacy" to privacy,
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            }
             Result.success(Unit)
         } catch (e: CancellationException) {
             throw e
@@ -859,10 +1030,45 @@ class ChatgramRepository(
                             avatarEmoji = cleanEmoji,
                             avatarImageBase64 = cleanPhoto,
                             accentIndex = clampedAccent,
-                            presenceStatus = "online"
+                            presenceStatus = "online",
+                            accountPrivacy = currentPrivacy
                         )
                     ).await()
                 }
+            }
+
+            val profileDocRef = db.collection("profiles").document(uid)
+            if (profileDocRef.get().await().exists()) {
+                profileDocRef.update(
+                    mapOf(
+                        "handle" to newHandle,
+                        "displayName" to cleanName,
+                        "bio" to cleanBio,
+                        "statusText" to cleanStatus,
+                        "avatarEmoji" to cleanEmoji,
+                        "avatarImageBase64" to cleanPhoto,
+                        "accentIndex" to clampedAccent,
+                        "accountPrivacy" to currentPrivacy,
+                        "presenceStatus" to "online",
+                        "lastActiveAt" to FieldValue.serverTimestamp(),
+                        "updatedAt" to FieldValue.serverTimestamp()
+                    )
+                ).await()
+            } else {
+                profileDocRef.set(
+                    buildPublicProfilePayload(
+                        userId = uid,
+                        handle = newHandle,
+                        displayName = cleanName,
+                        bio = cleanBio,
+                        statusText = cleanStatus,
+                        avatarEmoji = cleanEmoji,
+                        avatarImageBase64 = cleanPhoto,
+                        accentIndex = clampedAccent,
+                        presenceStatus = "online",
+                        accountPrivacy = currentPrivacy
+                    )
+                ).await()
             }
             Result.success(Unit)
         } catch (e: CancellationException) {

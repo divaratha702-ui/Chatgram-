@@ -68,6 +68,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.example.data.ChatMessage
+import com.example.data.PublicProfile
 import com.example.media.ChatgramMediaHelper
 import com.example.ui.theme.ChatBubbleStyle
 import com.example.ui.theme.LocalChatoAppearance
@@ -91,6 +92,7 @@ fun MessageBubbleItem(
     tickState: MessageTickState,
     isPlayingVoice: Boolean,
     showActions: Boolean,
+    senderProfile: PublicProfile? = null,
     onSelectToggle: () -> Unit,
     onCopy: () -> Unit,
     onReply: () -> Unit,
@@ -149,8 +151,10 @@ fun MessageBubbleItem(
         horizontalAlignment = if (isMine) Alignment.End else Alignment.Start
     ) {
         if (!isMine && isGroup) {
+            val liveSenderName = senderProfile?.displayName?.ifBlank { null } ?: message.senderName
+            val liveSenderEmoji = senderProfile?.avatarEmoji?.ifBlank { null } ?: message.senderEmoji
             Text(
-                text = "${message.senderEmoji} ${message.senderName}",
+                text = "$liveSenderEmoji $liveSenderName",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.secondary,
                 modifier = Modifier.padding(start = 6.dp, bottom = 2.dp)

@@ -1,6 +1,7 @@
 package com.example
 
 import android.Manifest
+import android.content.Intent
 import android.os.Build
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -116,17 +117,40 @@ const val ROUTE_PROFILE = "profile"
 const val ROUTE_CHAT_DETAIL = "chat/{chatId}"
 
 class MainActivity : ComponentActivity() {
+    private val pendingChatIdState = mutableStateOf<String?>(null)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        handleNotificationIntent(intent)
         enableEdgeToEdge()
         setContent {
-            AppContent()
+            AppContent(
+                pendingNotificationChatId = pendingChatIdState.value,
+                onConsumedNotificationChatId = { pendingChatIdState.value = null }
+            )
+        }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleNotificationIntent(intent)
+    }
+
+    private fun handleNotificationIntent(intent: Intent?) {
+        val chatId = intent?.getStringExtra(ChatgramNotificationHelper.EXTRA_OPEN_CHAT_ID)
+        if (!chatId.isNullOrBlank()) {
+            pendingChatIdState.value = chatId
+            intent.removeExtra(ChatgramNotificationHelper.EXTRA_OPEN_CHAT_ID)
         }
     }
 }
 
 @Composable
-fun AppContent() {
+fun AppContent(
+    pendingNotificationChatId: String? = null,
+    onConsumedNotificationChatId: () -> Unit = {}
+) {
     val context = LocalContext.current
     var currentUser by remember { mutableStateOf(Firebase.auth.currentUser) }
     var pendingCredentials by remember { mutableStateOf<PendingLoginCredentials?>(null) }
@@ -166,6 +190,8 @@ fun AppContent() {
             ChatgramMainShell(
                 currentUserId = uid,
                 pendingCredentials = pendingCredentials,
+                pendingNotificationChatId = pendingNotificationChatId,
+                onConsumedNotificationChatId = onConsumedNotificationChatId,
                 appearancePrefs = appearancePrefs,
                 onUpdateSurfaceStyle = { style ->
                     ChatoThemePrefs.saveSurfaceStyle(context, style)
@@ -193,6 +219,8 @@ fun AppContent() {
 fun ChatgramMainShell(
     currentUserId: String,
     pendingCredentials: PendingLoginCredentials?,
+    pendingNotificationChatId: String?,
+    onConsumedNotificationChatId: () -> Unit,
     appearancePrefs: ChatoAppearanceState,
     onUpdateSurfaceStyle: (ChatgramSurfaceStyle) -> Unit,
     onUpdateBubbleStyle: (ChatBubbleStyle) -> Unit,
@@ -200,6 +228,7 @@ fun ChatgramMainShell(
     onSyncDisplayPrefs: (Boolean, Int) -> Unit,
     onConsumedPendingCredentials: () -> Unit
 ) {
+    val shellContext = LocalContext.current
     val viewModel: ChatgramViewModel = viewModel(
         key = currentUserId,
         factory = viewModelFactory {
@@ -209,7 +238,7 @@ fun ChatgramMainShell(
                 }
                 val databaseId = app.getString(R.string.firestore_database_id)
                 val db = FirebaseFirestore.getInstance(databaseId)
-                ChatgramViewModel(ChatgramRepository(db), currentUserId)
+                ChatgramViewModel(ChatgramRepository(db), currentUserId, app.applicationContext)
             }
         }
     )
@@ -251,12 +280,13 @@ fun ChatgramMainShell(
     }
 
     val lifecycleOwner = LocalLifecycleOwner.current
-    DisposableEffect(lifecycleOwner, currentUserId) {
+    DisposableEffect(lifecycleOwner, currentUserId, shellContext) {
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
                 Lifecycle.Event.ON_START -> {
                     ChatgramNotificationCoordinator.isAppInForeground = true
                     viewModel.onForegroundChanged(true)
+                    ChatgramNotificationCoordinator.startIfAllowed(shellContext)
                 }
                 Lifecycle.Event.ON_STOP -> {
                     ChatgramNotificationCoordinator.isAppInForeground = false
@@ -341,6 +371,8 @@ fun ChatgramMainShell(
                     searchError = searchError,
                     requesterProfiles = requesterProfiles,
                     chatPeerProfiles = chatPeerProfiles,
+                    pendingNotificationChatId = pendingNotificationChatId,
+                    onConsumedNotificationChatId = onConsumedNotificationChatId,
                     onUpdateSurfaceStyle = onUpdateSurfaceStyle,
                     onUpdateBubbleStyle = onUpdateBubbleStyle,
                     onUpdateDynamicColor = onUpdateDynamicColor,
@@ -372,6 +404,8 @@ private fun ChatgramApprovedContent(
     searchError: String?,
     requesterProfiles: Map<String, com.example.data.PublicProfile>,
     chatPeerProfiles: Map<String, com.example.data.PublicProfile>,
+    pendingNotificationChatId: String?,
+    onConsumedNotificationChatId: () -> Unit,
     onUpdateSurfaceStyle: (ChatgramSurfaceStyle) -> Unit,
     onUpdateBubbleStyle: (ChatBubbleStyle) -> Unit,
     onUpdateDynamicColor: (Boolean) -> Unit,
@@ -474,6 +508,14 @@ private fun ChatgramApprovedContent(
         viewModel.selectChat(chatId)
         navController.navigate("chat/$chatId") {
             launchSingleTop = true
+        }
+    }
+
+    LaunchedEffect(pendingNotificationChatId) {
+        val targetChatId = pendingNotificationChatId
+        if (!targetChatId.isNullOrBlank()) {
+            openChat(targetChatId)
+            onConsumedNotificationChatId()
         }
     }
 
@@ -726,6 +768,7 @@ private fun ChatgramApprovedContent(
                             userAccount = account,
                             publicProfile = publicProfile,
                             chats = chatsList,
+                            peerProfiles = chatPeerProfiles,
                             isBusy = isBusy,
                             onSaveProfile = viewModel::updateProfile,
                             onSaveAppLock = viewModel::updateAppLock,
@@ -760,11 +803,12 @@ private fun ChatgramApprovedContent(
                         } else null
                         val isPeerBlocked = peerId != null && peerId in account.blockedUserIds
 
+                        val lockTitlePeer = peerId?.let { chatPeerProfiles[it] } ?: activePeerProfile
                         if (isChatLocked) {
                             AppLockOverlay(
                                 biometricEnabled = account.biometricEnabled,
                                 title = "Chat Locked",
-                                subtitle = activeChatRoom?.let { "Unlock ${resolveChatTitle(it, currentUserId)}" } ?: "Unlock private chat",
+                                subtitle = activeChatRoom?.let { "Unlock ${resolveChatTitle(it, currentUserId, lockTitlePeer)}" } ?: "Unlock private chat",
                                 hasPinSet = account.appLockPinHash.isNotBlank(),
                                 onVerifyPin = { pin ->
                                     val matches = ChatgramRepository.sha256(pin.trim()) == account.appLockPinHash
@@ -787,6 +831,7 @@ private fun ChatgramApprovedContent(
                                 currentUserId = currentUserId,
                                 room = activeChatRoom,
                                 peerProfile = activePeerProfile,
+                                peerProfiles = chatPeerProfiles,
                                 chatPref = roomPref,
                                 wallpaperState = activeChatWallpaperState,
                                 isPeerBlocked = isPeerBlocked,
@@ -940,6 +985,7 @@ private fun ChatgramApprovedContent(
         ForwardMessageSheet(
             currentUserId = currentUserId,
             chats = chatsList,
+            peerProfiles = chatPeerProfiles,
             onDismiss = { forwardingMessage = null },
             onForwardToChat = { targetRoom ->
                 forwardingMessage = null
@@ -952,6 +998,7 @@ private fun ChatgramApprovedContent(
         GroupMembersSheet(
             room = activeChatRoom,
             currentUserId = currentUserId,
+            peerProfiles = chatPeerProfiles,
             isBusy = isBusy,
             onDismiss = { showGroupMembersSheet = false },
             onAddMember = { handle -> viewModel.addGroupMember(activeChatRoom, handle) },
@@ -981,6 +1028,7 @@ private fun ChatgramApprovedContent(
             callSession = callSession,
             currentUserId = currentUserId,
             iceCandidates = activeCallIceCandidates,
+            peerProfiles = chatPeerProfiles,
             onAnswerCall = viewModel::answerCall,
             onSaveOffer = viewModel::saveCallOffer,
             onSaveAnswer = viewModel::saveCallAnswer,

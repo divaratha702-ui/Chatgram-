@@ -785,6 +785,7 @@ class VoiceNotePlayer(private val context: Context) {
 }
 
 object ChatgramNotificationHelper {
+    const val EXTRA_OPEN_CHAT_ID = "open_chat_id"
     private const val CHANNEL_MESSAGES = "chatgram_messages"
     private const val CHANNEL_CALLS = "chatgram_calls"
     private const val CHANNEL_BACKGROUND_SYNC = "chatgram_background_sync"
@@ -873,16 +874,44 @@ object ChatgramNotificationHelper {
         }
     }
 
+    fun areAppNotificationsEffectivelyEnabled(context: Context): Boolean {
+        if (!canPostNotifications(context)) return false
+        return runCatching {
+            NotificationManagerCompat.from(context).areNotificationsEnabled()
+        }.getOrDefault(true)
+    }
+
+    fun openNotificationSettings(context: Context) {
+        val packageName = context.packageName
+        val appNotifIntent = Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+            putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        val fallbackIntent = Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS).apply {
+            data = Uri.fromParts("package", packageName, null)
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        }
+        runCatching {
+            context.startActivity(appNotifIntent)
+        }.onFailure {
+            runCatching { context.startActivity(fallbackIntent) }
+        }
+    }
+
     fun showMessageNotification(
         context: Context,
         notificationId: Int,
         title: String,
-        body: String
+        body: String,
+        chatId: String? = null
     ) {
-        if (!canPostNotifications(context)) return
+        if (!areAppNotificationsEffectivelyEnabled(context)) return
         ensureChannels(context)
         val intent = Intent(context, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            if (!chatId.isNullOrBlank()) {
+                putExtra(EXTRA_OPEN_CHAT_ID, chatId)
+            }
         }
         val pending = PendingIntent.getActivity(
             context,
@@ -900,6 +929,9 @@ object ChatgramNotificationHelper {
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setCategory(NotificationCompat.CATEGORY_MESSAGE)
             .setDefaults(NotificationCompat.DEFAULT_ALL)
+            .setWhen(System.currentTimeMillis())
+            .setShowWhen(true)
+            .setOnlyAlertOnce(false)
             .setAutoCancel(true)
             .setContentIntent(pending)
         try {
@@ -911,12 +943,16 @@ object ChatgramNotificationHelper {
     fun showCallNotification(
         context: Context,
         callerName: String,
-        callType: String
+        callType: String,
+        chatId: String? = null
     ) {
-        if (!canPostNotifications(context)) return
+        if (!areAppNotificationsEffectivelyEnabled(context)) return
         ensureChannels(context)
         val intent = Intent(context, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            if (!chatId.isNullOrBlank()) {
+                putExtra(EXTRA_OPEN_CHAT_ID, chatId)
+            }
         }
         val pending = PendingIntent.getActivity(
             context,
@@ -933,6 +969,10 @@ object ChatgramNotificationHelper {
             .setContentText("$callerName is calling on Chato")
             .setPriority(NotificationCompat.PRIORITY_MAX)
             .setCategory(NotificationCompat.CATEGORY_CALL)
+            .setDefaults(NotificationCompat.DEFAULT_ALL)
+            .setWhen(System.currentTimeMillis())
+            .setShowWhen(true)
+            .setOnlyAlertOnce(false)
             .setAutoCancel(true)
             .setContentIntent(pending)
         try {

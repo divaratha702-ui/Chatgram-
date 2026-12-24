@@ -196,17 +196,18 @@ fun CallsHistoryScreen(
                         ) {
                             items(calls, key = { it.id }) { call ->
                                 val isOutgoing = call.callerId == currentUserId
-                                val peerName = if (isOutgoing) call.calleeName else call.callerName
-                                val isVideo = call.callType == "video"
-                                val isMissedOrDeclined = call.status == "declined" ||
-                                    (call.status == "ended" && call.startedAt == null)
-                                val isOngoingCall = call.status == "ringing" || call.status == "active"
                                 val matchingRoom = rooms.firstOrNull { it.id == call.chatId }
                                 val peerId = if (isOutgoing) call.calleeId else call.callerId
                                 val peerHandle = matchingRoom?.participantHandles?.get(peerId)
                                     ?: if (!isOutgoing) call.callerHandle else ""
                                 val peerProfile = peerProfiles[peerId]
                                     ?: peerHandle.takeIf { it.isNotBlank() }?.let { peerProfiles[it.lowercase()] }
+                                val peerName = peerProfile?.displayName?.ifBlank { null }
+                                    ?: if (isOutgoing) call.calleeName else call.callerName
+                                val isVideo = call.callType == "video"
+                                val isMissedOrDeclined = call.status == "declined" ||
+                                    (call.status == "ended" && call.startedAt == null)
+                                val isOngoingCall = call.status == "ringing" || call.status == "active"
 
                                 val durationLabel = if (call.startedAt != null && call.endedAt != null) {
                                     val secs = ((call.endedAt.toDate().time - call.startedAt.toDate().time) / 1000L)
@@ -321,7 +322,15 @@ fun CallsHistoryScreen(
     }
 
     callPendingDelete?.let { target ->
-        val peer = if (target.callerId == currentUserId) target.calleeName else target.callerName
+        val isTargetOutgoing = target.callerId == currentUserId
+        val targetPeerId = if (isTargetOutgoing) target.calleeId else target.callerId
+        val targetRoom = rooms.firstOrNull { it.id == target.chatId }
+        val targetHandle = targetRoom?.participantHandles?.get(targetPeerId)
+            ?: if (!isTargetOutgoing) target.callerHandle else ""
+        val targetProfile = peerProfiles[targetPeerId]
+            ?: targetHandle.takeIf { it.isNotBlank() }?.let { peerProfiles[it.lowercase()] }
+        val peer = targetProfile?.displayName?.ifBlank { null }
+            ?: if (isTargetOutgoing) target.calleeName else target.callerName
         AlertDialog(
             onDismissRequest = { callPendingDelete = null },
             title = { Text("Delete Call Log?") },

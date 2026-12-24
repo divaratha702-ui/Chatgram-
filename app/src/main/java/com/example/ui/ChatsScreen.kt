@@ -73,6 +73,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
@@ -86,6 +87,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -96,6 +98,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.R
 import com.example.data.BroadcastAnnouncement
 import com.example.data.ChatPreference
@@ -103,6 +108,7 @@ import com.example.data.ChatRoom
 import com.example.data.PublicProfile
 import com.example.data.UiState
 import com.example.data.UserAccount
+import com.example.media.ChatgramNotificationHelper
 import com.example.ui.theme.SyneBrandFamily
 
 @Composable
@@ -121,7 +127,7 @@ fun ChatsScreen(
     onLockLockedFolder: () -> Unit,
     onLookupId: (String) -> Unit,
     onClearLookup: () -> Unit,
-    onLoadRequesterProfiles: (List<String>) -> Unit,
+    onLoadRequesterProfiles: (List<Pair<String, String>>) -> Unit,
     onRespondChatRequest: (ChatRoom, Boolean) -> Unit,
     onStartDirectChat: (String) -> Unit,
     onOpenChat: (String) -> Unit,
@@ -133,6 +139,8 @@ fun ChatsScreen(
     onDeleteAllChats: () -> Unit,
     onLockNow: () -> Unit
 ) {
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     var searchQuery by remember { mutableStateOf("") }
     var activeFilter by remember { mutableStateOf("All") }
     var headerMenuExpanded by remember { mutableStateOf(false) }
@@ -140,6 +148,19 @@ fun ChatsScreen(
     var roomPendingDelete by remember { mutableStateOf<ChatRoom?>(null) }
     var dismissedAnnouncementId by remember { mutableStateOf<String?>(null) }
     var previewDpPayload by remember { mutableStateOf<Pair<String, String>?>(null) }
+    var osNotificationsEnabled by remember {
+        mutableStateOf(ChatgramNotificationHelper.areAppNotificationsEffectivelyEnabled(context))
+    }
+
+    DisposableEffect(lifecycleOwner, context) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                osNotificationsEnabled = ChatgramNotificationHelper.areAppNotificationsEffectivelyEnabled(context)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     val cleanIdCandidate = searchQuery.trim().removePrefix("@").lowercase()
     val looksLikeHandleSearch = cleanIdCandidate.matches(Regex("^[a-z0-9_]{3,24}$"))
@@ -361,6 +382,55 @@ fun ChatsScreen(
                                 }
                                 IconButton(onClick = { dismissedAnnouncementId = latestAnnouncement.id }) {
                                     Icon(Icons.Filled.Close, contentDescription = "Dismiss announcement", modifier = Modifier.size(18.dp))
+                                }
+                            }
+                        }
+                    }
+
+                    if (userAccount?.notificationsEnabled == true && !osNotificationsEnabled) {
+                        NeonGlassCard(
+                            onClick = { ChatgramNotificationHelper.openNotificationSettings(context) },
+                            shape = RoundedCornerShape(16.dp),
+                            highlightBorder = true,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp)
+                                .padding(bottom = 6.dp)
+                                .testTag("notification_disabled_banner")
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.NotificationsOff,
+                                    contentDescription = "Notifications blocked",
+                                    tint = MaterialTheme.colorScheme.error,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = "Notifications are off for Chato",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.Bold,
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Text(
+                                        text = "Tap Enable to receive alerts when messages or calls arrive.",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                TextButton(
+                                    onClick = { ChatgramNotificationHelper.openNotificationSettings(context) },
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .testTag("enable_notifications_banner_btn")
+                                ) {
+                                    Text("Enable", fontWeight = FontWeight.Bold)
                                 }
                             }
                         }
@@ -623,21 +693,22 @@ fun ChatsScreen(
                                 }
                             }
                             LaunchedEffect(incomingRequests) {
-                                val handles = incomingRequests.mapNotNull { room ->
+                                val pairs = incomingRequests.mapNotNull { room ->
                                     val senderId = room.requestSenderId.ifBlank {
                                         room.participantIds.firstOrNull { it != currentUserId }.orEmpty()
                                     }
-                                    room.participantHandles[senderId]
+                                    if (senderId.isBlank()) null
+                                    else senderId to room.participantHandles[senderId].orEmpty()
                                 }
-                                if (handles.isNotEmpty()) {
-                                    onLoadRequesterProfiles(handles)
+                                if (pairs.isNotEmpty()) {
+                                    onLoadRequesterProfiles(pairs)
                                 }
                             }
                             val incomingIds = remember(incomingRequests) { incomingRequests.map { it.id }.toSet() }
                             val lockedRooms = remember(chatsState.data, chatPrefsMap, incomingIds) {
                                 chatsState.data.filter { chatPrefsMap[it.id]?.locked == true && it.id !in incomingIds }
                             }
-                            val unlockedFiltered = remember(chatsState.data, chatPrefsMap, incomingIds, searchQuery, activeFilter, currentUserId) {
+                            val unlockedFiltered = remember(chatsState.data, chatPrefsMap, incomingIds, searchQuery, activeFilter, currentUserId, peerProfiles) {
                                 chatsState.data
                                     .filter { room ->
                                         if (room.id in incomingIds) return@filter false
@@ -651,10 +722,17 @@ fun ChatsScreen(
                                             "Groups" -> room.roomType == "group"
                                             else -> true
                                         }
-                                        val resolvedName = resolveChatTitle(room, currentUserId)
+                                        val peerId = if (room.roomType == "direct" && room.participantIds.size == 2) {
+                                            room.participantIds.firstOrNull { it != currentUserId }
+                                        } else null
+                                        val peerHandle = peerId?.let { room.participantHandles[it] }.orEmpty()
+                                        val peerProfile = peerId?.let { peerProfiles[it] }
+                                            ?: peerHandle.takeIf { it.isNotBlank() }?.let { peerProfiles[it.lowercase()] }
+                                        val resolvedName = resolveChatTitle(room, currentUserId, peerProfile)
                                         val matchesQuery = searchQuery.isBlank() ||
                                             resolvedName.contains(searchQuery, ignoreCase = true) ||
                                             room.lastMessageText.contains(searchQuery, ignoreCase = true) ||
+                                            (peerProfile?.handle?.contains(cleanIdCandidate, ignoreCase = true) == true) ||
                                             room.participantHandles.values.any { it.contains(cleanIdCandidate, ignoreCase = true) }
                                         matchesFilter && matchesQuery
                                     }
@@ -729,7 +807,9 @@ fun ChatsScreen(
                                                 reqRoom.participantIds.firstOrNull { it != currentUserId }.orEmpty()
                                             }
                                             val senderHandle = reqRoom.participantHandles[senderId].orEmpty()
-                                            val senderProfile = requesterProfiles[senderId]
+                                            val senderProfile = peerProfiles[senderId]
+                                                ?: requesterProfiles[senderId]
+                                                ?: peerProfiles[senderHandle.lowercase()]
                                                 ?: requesterProfiles[senderHandle.lowercase()]
                                             MessageRequestCard(
                                                 room = reqRoom,
@@ -821,6 +901,7 @@ fun ChatsScreen(
                                                     room = room,
                                                     currentUserId = currentUserId,
                                                     peerProfile = peerProfile,
+                                                    peerProfiles = peerProfiles,
                                                     isPinned = pref?.pinned == true,
                                                     isMuted = pref?.muted == true,
                                                     isLocked = true,
@@ -850,6 +931,7 @@ fun ChatsScreen(
                                             room = room,
                                             currentUserId = currentUserId,
                                             peerProfile = peerProfile,
+                                            peerProfiles = peerProfiles,
                                             isPinned = pref?.pinned == true,
                                             isMuted = pref?.muted == true,
                                             isLocked = false,
@@ -897,10 +979,16 @@ fun ChatsScreen(
     }
 
     roomPendingDelete?.let { room ->
+        val peerId = if (room.roomType == "direct" && room.participantIds.size == 2) {
+            room.participantIds.firstOrNull { it != currentUserId }
+        } else null
+        val peerHandle = peerId?.let { room.participantHandles[it] }.orEmpty()
+        val peerProfile = peerId?.let { peerProfiles[it] }
+            ?: peerHandle.takeIf { it.isNotBlank() }?.let { peerProfiles[it.lowercase()] }
         AlertDialog(
             onDismissRequest = { roomPendingDelete = null },
             title = { Text("Delete Chat?") },
-            text = { Text("Remove '${resolveChatTitle(room, currentUserId)}' and its messages?") },
+            text = { Text("Remove '${resolveChatTitle(room, currentUserId, peerProfile)}' and its messages?") },
             confirmButton = {
                 Button(
                     onClick = {
@@ -931,8 +1019,14 @@ fun ChatsScreen(
     }
 }
 
-fun resolveChatTitle(room: ChatRoom, currentUserId: String): String {
+fun resolveChatTitle(
+    room: ChatRoom,
+    currentUserId: String,
+    peerProfile: PublicProfile? = null
+): String {
     if (room.roomType == "direct" && room.participantIds.size == 2) {
+        val liveName = peerProfile?.displayName?.trim()
+        if (!liveName.isNullOrBlank()) return liveName
         val otherId = room.participantIds.firstOrNull { it != currentUserId }
         val otherName = otherId?.let { room.participantNames[it] }
         if (!otherName.isNullOrBlank()) return otherName
@@ -945,6 +1039,7 @@ private fun ChatRoomCard(
     room: ChatRoom,
     currentUserId: String,
     peerProfile: PublicProfile? = null,
+    peerProfiles: Map<String, PublicProfile> = emptyMap(),
     isPinned: Boolean,
     isMuted: Boolean,
     isLocked: Boolean,
@@ -956,7 +1051,7 @@ private fun ChatRoomCard(
     onToggleMute: () -> Unit,
     onDeleteRequest: () -> Unit
 ) {
-    val displayTitle = resolveChatTitle(room, currentUserId)
+    val displayTitle = resolveChatTitle(room, currentUserId, peerProfile)
     val isSelfNotes = room.roomType == "direct" && room.participantIds.size == 1
     val isDirectPeer = room.roomType == "direct" && room.participantIds.size == 2
     val dpImage = if (isDirectPeer) peerProfile?.avatarImageBase64.orEmpty() else ""
@@ -1174,11 +1269,17 @@ private fun ChatRoomCard(
                             )
                             Spacer(modifier = Modifier.width(4.dp))
                         }
+                        val groupSenderId = room.lastMessageSenderId
+                        val groupSenderHandle = room.participantHandles[groupSenderId].orEmpty()
+                        val groupSenderProfile = peerProfiles[groupSenderId]
+                            ?: groupSenderHandle.takeIf { it.isNotBlank() }?.let { peerProfiles[it.lowercase()] }
+                        val liveGroupSenderName = groupSenderProfile?.displayName?.ifBlank { null }
+                            ?: room.lastMessageSenderName
                         Text(
                             text = when {
                                 someoneTyping -> "typing…"
-                                room.lastMessageSenderName.isNotBlank() && room.roomType == "group" ->
-                                    "${room.lastMessageSenderName}: ${room.lastMessageText}"
+                                liveGroupSenderName.isNotBlank() && room.roomType == "group" ->
+                                    "$liveGroupSenderName: ${room.lastMessageText}"
                                 else -> room.lastMessageText.ifBlank { "No messages yet" }
                             },
                             style = MaterialTheme.typography.bodyMedium,

@@ -65,6 +65,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
@@ -88,6 +89,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.credentials.CredentialManager
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import com.example.R
 import com.example.auth.signOut
 import com.example.data.ChatRoom
@@ -119,6 +123,7 @@ fun ProfileScreen(
     userAccount: UserAccount?,
     publicProfile: PublicProfile?,
     chats: List<ChatRoom>,
+    peerProfiles: Map<String, PublicProfile> = emptyMap(),
     isBusy: Boolean,
     onSaveProfile: (String, String, String, String, String, String, Long, Boolean) -> Unit,
     onSaveAppLock: (Boolean, String?, Boolean, Boolean) -> Unit,
@@ -133,11 +138,25 @@ fun ProfileScreen(
     onNotify: (String) -> Unit
 ) {
     val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
     val credentialManager = remember(context) { CredentialManager.create(context) }
     val biometricAvailable = remember(context) { ChatgramBiometricHelper.isAvailable(context) }
     @Suppress("DEPRECATION")
     val clipboard = LocalClipboardManager.current
+
+    var osNotificationsEnabled by remember {
+        mutableStateOf(ChatgramNotificationHelper.areAppNotificationsEffectivelyEnabled(context))
+    }
+    DisposableEffect(lifecycleOwner, context) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                osNotificationsEnabled = ChatgramNotificationHelper.areAppNotificationsEffectivelyEnabled(context)
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     var subPage by remember { mutableStateOf(ProfileSubPage.MAIN) }
     BackHandler(enabled = subPage != ProfileSubPage.MAIN) {
@@ -182,11 +201,12 @@ fun ProfileScreen(
     val notificationPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
     ) { granted ->
+        osNotificationsEnabled = ChatgramNotificationHelper.areAppNotificationsEffectivelyEnabled(context)
         if (granted) {
             ChatgramNotificationHelper.ensureChannels(context)
             onNotify("Push notifications enabled")
         } else {
-            onNotify("Notification permission denied; in-app alerts remain active")
+            onNotify("Notification permission denied; tap Open Settings to enable alerts")
         }
     }
 
@@ -1121,44 +1141,66 @@ fun ProfileScreen(
 
                     NeonGlassCard(
                         shape = RoundedCornerShape(18.dp),
+                        highlightBorder = notificationsEnabled && !osNotificationsEnabled,
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Row(
+                        Column(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(horizontal = 16.dp, vertical = 14.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            Column(modifier = Modifier.weight(1f)) {
-                                Text("Push & Message Alerts", style = MaterialTheme.typography.titleSmall)
-                                Text(
-                                    "Notify when new messages or calls arrive",
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                            Switch(
-                                checked = notificationsEnabled,
-                                onCheckedChange = { enabled ->
-                                    notificationsEnabled = enabled
-                                    if (enabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-                                        !ChatgramNotificationHelper.canPostNotifications(context)
-                                    ) {
-                                        notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                                    }
-                                    onSaveProfile(
-                                        handle,
-                                        displayName,
-                                        bio,
-                                        statusText,
-                                        avatarEmoji,
-                                        avatarImageBase64,
-                                        accentIndex,
-                                        enabled
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text("Push & Message Alerts", style = MaterialTheme.typography.titleSmall)
+                                    Text(
+                                        "Notify when new messages or calls arrive",
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
                                     )
                                 }
-                            )
+                                Switch(
+                                    checked = notificationsEnabled,
+                                    onCheckedChange = { enabled ->
+                                        notificationsEnabled = enabled
+                                        if (enabled && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+                                            !ChatgramNotificationHelper.canPostNotifications(context)
+                                        ) {
+                                            notificationPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                        }
+                                        onSaveProfile(
+                                            handle,
+                                            displayName,
+                                            bio,
+                                            statusText,
+                                            avatarEmoji,
+                                            avatarImageBase64,
+                                            accentIndex,
+                                            enabled
+                                        )
+                                    }
+                                )
+                            }
+                            if (notificationsEnabled && !osNotificationsEnabled) {
+                                Text(
+                                    text = "Device notification permission is blocked. Enable notifications in system settings to receive alerts.",
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.error
+                                )
+                                OutlinedButton(
+                                    onClick = { ChatgramNotificationHelper.openNotificationSettings(context) },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(48.dp)
+                                        .testTag("profile_open_notif_settings_button")
+                                ) {
+                                    Text("Open Notification Settings")
+                                }
+                            }
                         }
                     }
 
@@ -1267,7 +1309,10 @@ fun ProfileScreen(
                                 }
                                 blockedIds.forEach { blockedUid ->
                                     val matchingRoom = chats.firstOrNull { blockedUid in it.participantIds }
-                                    val blockedLabel = matchingRoom?.participantNames?.get(blockedUid)
+                                    val blockedProfile = peerProfiles[blockedUid]
+                                    val blockedLabel = blockedProfile?.displayName?.ifBlank { null }
+                                        ?: matchingRoom?.participantNames?.get(blockedUid)
+                                        ?: blockedProfile?.handle?.ifBlank { null }?.let { "@$it" }
                                         ?: matchingRoom?.participantHandles?.get(blockedUid)?.let { "@$it" }
                                         ?: "User ${blockedUid.take(8)}"
                                     Row(
